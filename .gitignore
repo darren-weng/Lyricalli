@@ -10,6 +10,14 @@ run.sh
 .env
 
 # archived files
+backend/src/api/textyl.ts
+backend/src/api/lastfm.ts
 backend/src/api/textyl.js
 backend/src/api/lastfm.js
+
+# developer environment
 node_modules
+dist
+.vscode/settings.json
+/.vscode
+pnpm-lock.yaml

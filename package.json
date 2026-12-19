@@ -2,8 +2,13 @@
   "name": "typinggame",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "dist/app.js",
   "scripts": {
+    "build": "tsc",
+    "start": "tsx backend/src/app.ts",
+    "start:prod": "node dist/app.js",
+    "dev": "tsx watch backend/src/app.ts",
+    "typecheck": "tsc --noEmit",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "author": "",
@@ -13,11 +18,20 @@
     "dotenv": "^16.4.5",
     "ejs": "^3.1.10",
     "express": "^4.19.2",
+    "flexsearch": "^0.7.43",
     "kuroshiro": "~1.1.2",
     "kuroshiro-analyzer-kuromoji": "^1.1.0",
     "node-fetch": "^3.3.2",
     "node-youtube-music": "^0.10.3",
     "undici": "^6.14.1",
     "unidecode": "^1.0.1"
+  },
+  "devDependencies": {
+    "@types/body-parser": "^1.19.6",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.6",
+    "@types/unidecode": "^1.1.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
   }
 }
