@@ -1,11 +1,13 @@
-@import url("https://fonts.googleapis.com/css2?family=Roboto+Mono:ital,wght@0,100..700;1,100..700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap");
 
 body {
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  height: 100vh;
+  min-height: 100vh;
+  padding: 16px 24px;
+  gap: 12px;
   background-color: #f0f0f0;
   margin: 0;
 }
@@ -19,79 +21,308 @@ body {
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  width: 50%;
+  width: min(92vw, 960px);
 }
 
 #content-container {
   display: flex;
-  flex-direction: column; /* Arrange child elements in a column */
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  background-color: grey;
-  width: 60%;
-  height: 75%;
+  background-color: #0b1116;
+  width: min(92vw, 960px);
+  height: clamp(360px, 58vh, 620px);
   position: relative;
   border-radius: 25px;
-}
-
-#lyrics-container {
-  display: flex;
-  justify-content: center; /* Center horizontally */
-  align-items: center;     /* Center vertically */
-  flex-wrap: wrap;         /* Ensure wrapping of letters if necessary */
-  width: 70%;             /* Ensure it takes the full width */
-  z-index: 2;
-  height: 70%;
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 25px;
+  overflow: hidden;
 }
 
 #lyrics-background {
-  filter: blur(50px);
-  -webkit-filter: blur(50px);
-  overflow: hidden;
-  height: 100%;
-  width: 100%;
   position: absolute;
-  border-radius: 25px;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  z-index: 0;
+  background-color: #0b1116;
+  pointer-events: none;
+  contain: paint;
+}
+
+.bg-layer {
+  position: absolute;
+  width: 140%;
+  height: 140%;
+  top: -20%;
+  left: -20%;
+  object-fit: cover;
+  filter: blur(42px) saturate(1.85) brightness(0.88) contrast(1.06);
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.bg-layer-1 {
+  opacity: 0.9;
+  animation: driftLayer1 23s ease-in-out infinite alternate;
+}
+
+.bg-layer-2 {
+  opacity: 0.55;
+  animation: driftLayer2 31s ease-in-out infinite alternate;
+}
+
+@keyframes driftLayer1 {
+  0% {
+    transform: translate3d(-3.5%, -3%, 0) scale(1.14) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(3%, -1.5%, 0) scale(1.22) rotate(2deg);
+  }
+  100% {
+    transform: translate3d(2%, 3.5%, 0) scale(1.16) rotate(4deg);
+  }
+}
+
+@keyframes driftLayer2 {
+  0% {
+    transform: translate3d(3.5%, 2.5%, 0) scale(1.18) rotate(3deg);
+  }
+  50% {
+    transform: translate3d(-2.5%, 3%, 0) scale(1.13) rotate(-2deg);
+  }
+  100% {
+    transform: translate3d(-3.5%, -2.5%, 0) scale(1.24) rotate(-4deg);
+  }
+}
+
+.bg-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+      circle at 35% 40%,
+      rgba(10, 14, 18, 0.02) 0%,
+      rgba(6, 9, 13, 0.22) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(6, 9, 13, 0.18) 0%,
+      rgba(6, 9, 13, 0.05) 50%,
+      rgba(6, 9, 13, 0.22) 100%
+    );
+}
+
+#lyrics-container {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  background: transparent;
+  font-family: "Plus Jakarta Sans", sans-serif;
+  cursor: text;
+}
+
+/* Override the universal Roboto Mono rule in style.css for lyrics content. */
+#lyrics-container * {
+  font-family: "Plus Jakarta Sans", sans-serif;
+}
+
+#lyrics-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 16%,
+    black 84%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 16%,
+    black 84%,
+    transparent 100%
+  );
+}
+
+#lyrics-viewport.is-unsynced {
+  overflow-y: auto;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+#lyrics-track {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+  padding: 2rem clamp(1.75rem, 5vw, 4rem);
+  transform: translate3d(0, 0, 0);
+  transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+#lyrics-viewport.is-unsynced #lyrics-track {
+  will-change: auto;
 }
 
 .lyric {
-  display: flex;
-  flex-wrap: wrap;
+  display: block;
+  text-align: left;
+  font-weight: 700;
+  font-size: clamp(1.35rem, 2.3vw, 2.15rem);
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: rgba(255, 255, 255, 0.38);
+  transition: color 320ms ease, text-shadow 320ms ease;
+  overflow-wrap: break-word;
 }
 
-/* keep hidden under lyric so the display:none overrides flex */
-.hidden {
-  display: none;
-  opacity: 0;
+.lyric.past {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.lyric.past .letter {
+  color: rgba(255, 255, 255, 0.42);
+  text-shadow: none;
+}
+
+.lyric.past .letter.correct {
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: none;
+}
+
+.lyric.past .letter.wrong {
+  color: rgba(255, 107, 107, 0.9);
+  text-shadow: none;
+}
+
+.lyric.future {
+  color: rgba(255, 255, 255, 0.38);
+}
+
+.lyric.active {
+  color: #ffffff;
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.32);
+}
+
+.lyric.unsynced {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.word {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .letter {
-  display: inline-block; 
-  margin: 0;
-  padding: 0;
-  letter-spacing: -1em; 
-  font-size: 16px; 
-  opacity: 0.5;
+  display: inline;
 }
 
-.correct {
-  color: white;
+.letter.space {
+  white-space: pre;
+}
+
+.lyric.active .letter {
+  color: rgba(255, 255, 255, 0.58);
+  text-shadow: none;
+}
+
+.lyric.active .letter.correct {
+  color: #ffffff;
+  text-shadow: 0 0 16px rgba(255, 255, 255, 0.38);
+}
+
+.lyric.active .letter.wrong {
+  color: #ff6b6b;
+  text-shadow: 0 0 10px rgba(255, 107, 107, 0.35);
+}
+
+.lyric.active .letter.current {
+  position: relative;
+}
+
+.lyric.active .letter.current::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 0.08em;
+  bottom: 0.08em;
+  width: 2px;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.75);
+  pointer-events: none;
+  animation: caretBlink 1s step-end infinite;
+}
+
+@keyframes caretBlink {
+  0%, 50% {
+    opacity: 1;
+  }
+  50.01%, 100% {
+    opacity: 0;
+  }
+}
+
+#skipIntro {
+  position: absolute;
+  left: 50%;
+  top: 1.5rem;
+  transform: translateX(-50%);
+  padding: 0.55rem 1.15rem;
+  border-radius: 999px;
+  background: rgba(11, 17, 22, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+  z-index: 2;
+}
+
+#skipIntro.is-visible {
   opacity: 1;
 }
 
-.wrong {
-  color: red;
+.empty-lyrics {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 2rem;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 1.15rem;
+  font-weight: 600;
+  text-align: center;
 }
 
-
-#selected {
-  display: block;
-  font-weight: bold;
-  color: white;
-}
-
-input, #comboCounter, #totalPointsOutput, #accuracyOutput {
+input,
+#comboCounter,
+#totalPointsOutput,
+#accuracyOutput {
   margin-top: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bg-layer {
+    animation: none;
+  }
+
+  .lyric.active .letter.current::before {
+    animation: none;
+    opacity: 1;
+  }
 }

@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express, { Request, Response } from "express";
 import bodyParser from "body-parser";
 import path from "path";
@@ -46,9 +47,8 @@ app.post(
     getLyrics(songName)
       .then((result) => {
         res.render(path.join(htmlDir, "play"), {
-          lyrics: result.plainLyrics,
+          lyricsData: result.lyrics,
           ytUrl: result.youtubeUrl,
-          timestampsArr: result.timestamps,
           thumbnailUrl: result.thumbnailUrl,
         });
       })

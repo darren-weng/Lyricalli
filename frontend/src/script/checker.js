@@ -1,203 +1,196 @@
-// document elements
-const charInput = document.getElementById("charInput");
-const lyricsContainer = document.getElementById("lyrics-container");
-const comboCounter = document.getElementById("comboCounter");
-const totalPointsOutput = document.getElementById("totalPointsOutput");
-const accuracyOutput = document.getElementById("accuracyOutput");
-let lyricsElements = lyricsContainer.children;
+(() => {
+  const charInput = document.getElementById("charInput");
+  const lyricsTrack = document.getElementById("lyrics-track");
+  const comboCounter = document.getElementById("comboCounter");
+  const totalPointsOutput = document.getElementById("totalPointsOutput");
+  const accuracyOutput = document.getElementById("accuracyOutput");
+  const lyricEls = lyricsTrack
+    ? Array.from(lyricsTrack.querySelectorAll(".lyric"))
+    : [];
 
-// checkLyricChanges variables
-const mutationObserver = new MutationObserver(checkLyricsChanges);
-let currentLyric;
-let currentLyricIndex = 0;
+  let currentLyric = null;
+  let currentLetters = [];
+  let currentLetterEl = null;
+  let activeLineIndex = -1;
+  let letterIndex = 0;
+  let spaceIndices = [-1];
+  let highestLetterIndex = 0;
+  let totalCharacters = 0;
+  let mistakes = 0;
 
-// input handler variables
-let letterIndex = 1;
-let spaceArray = [0];
-let lyricIndexLength = 0;
-let totalCharacters = 0;
-let mistakes = 0;
+  let combo = 0;
+  let totalPoints = 0;
+  let accuracy = 1;
 
-let comboArray = [0];
-let highestLetterIndex = 0;
-let totalPoints = 0;
-let accuracy;
+  const functionKeys = new Set([
+    "Shift",
+    "Alt",
+    "Meta",
+    "Escape",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "CapsLock",
+    "Tab",
+    "Enter",
+    "Control",
+  ]);
 
-// .has is more efficient than .includes so a a set is needed
-const functionKeys = new Set([
-  "Shift",
-  "Alt",
-  "Meta",
-  "Escape",
-  "ArrowUp",
-  "ArrowDown",
-  "ArrowLeft",
-  "ArrowRight",
-  "CapsLock",
-  "Tab",
-  "Enter",
-  "Control",
-]);
+  function syncCurrentLetter() {
+    if (currentLetterEl) {
+      currentLetterEl.classList.remove("current");
+      currentLetterEl = null;
+    }
+    if (
+      currentLyric !== null &&
+      letterIndex >= 0 &&
+      letterIndex < currentLetters.length
+    ) {
+      currentLetterEl = currentLetters[letterIndex];
+      currentLetterEl.classList.add("current");
+    }
+  }
 
-// function for element id change event
-function checkLyricsChanges(mutationsList) {
-  let mutation = mutationsList[0];
+  window.addEventListener("lyricchange", (event) => {
+    const nextIndex =
+      event.detail && typeof event.detail.index === "number"
+        ? event.detail.index
+        : -1;
 
-  if (mutation.attributeName === "id") {
-    if (currentLyricIndex < lyricsElements.length) {
-      currentLyric = lyricsElements[currentLyricIndex];
+    if (nextIndex <= activeLineIndex) {
+      return;
+    }
 
-      // adds the letters that were missed to mistakes
-      letterIndex == lyricIndexLength + 1 ? letterIndex-- : letterIndex;
-      if (lyricIndexLength - letterIndex > 0) comboReset();
-      mistakes += lyricIndexLength - letterIndex;
+    if (currentLyric !== null && letterIndex < currentLetters.length) {
+      comboReset();
+      mistakes += currentLetters.length - letterIndex;
+    }
 
-      // last index of the lyric
-      lyricIndexLength = parseInt(
-        currentLyric.querySelector("span:last-child").id.slice(6)
-      );
-      totalCharacters += lyricIndexLength;
+    activeLineIndex = nextIndex;
+    if (nextIndex >= 0 && nextIndex < lyricEls.length) {
+      currentLyric = lyricEls[nextIndex];
+      currentLetters = Array.from(currentLyric.querySelectorAll(".letter"));
+      totalCharacters += currentLetters.length;
+    } else {
+      currentLyric = null;
+      currentLetters = [];
+    }
+
+    updateAccuracy();
+    letterIndex = 0;
+    spaceIndices = [-1];
+    highestLetterIndex = 0;
+    syncCurrentLetter();
+  });
+
+  if (charInput) {
+    charInput.addEventListener("keydown", inputHandler);
+  }
+
+  function inputHandler(event) {
+    if (!currentLyric || functionKeys.has(event.key)) {
+      return;
+    }
+
+    if (letterIndex >= currentLetters.length && event.key !== "Backspace") {
+      return;
+    }
+
+    if (
+      (event.metaKey || event.altKey || event.ctrlKey) &&
+      event.key === "Backspace"
+    ) {
+      handleBackspace("word");
+      return;
+    }
+
+    if (event.key === "Backspace") {
+      handleBackspace("character");
+      return;
+    }
+
+    const currentLetter = currentLetters[letterIndex];
+    if (event.key === currentLetter.textContent) {
+      if (currentLetter.textContent === " ") {
+        spaceIndices.push(letterIndex);
+      }
+      currentLetter.classList.add("correct");
+
+      const isNewProgress = letterIndex >= highestLetterIndex;
+      letterIndex++;
+      pointsCalc(isNewProgress);
+      syncCurrentLetter();
+    } else {
+      currentLetter.classList.add("wrong");
+      letterIndex++;
+      mistakes++;
+
       updateAccuracy();
-      currentLyricIndex++;
-
-      // resets the variables
-      letterIndex = 1;
-      spaceArray = [0];
-      highestLetterIndex = 0;
-    }
-
-    // removes event listeners when song is finished
-    if (currentLyricIndex >= lyricsElements.length) {
-      mutationObserver.disconnect();
+      comboReset();
+      syncCurrentLetter();
     }
   }
-}
 
-mutationObserver.observe(lyricsContainer, {
-  attributes: true,
-  subtree: true,
-  attributeFilter: ["id"],
-});
-
-charInput.addEventListener("keydown", inputHandler);
-
-//* start of input handler
-function inputHandler(event) {
-  let currentLetter;
-  let trimmedContent;
-
-  // function keys make input and mess up the typing
-  if (functionKeys.has(event.key)) return;
-  if (letterIndex > lyricIndexLength) {
-    // sets letter index to the index after the last index so user can backspace
-    // only allows backspaces once done typing with the lyric (backspace removes the previous element)
-    if (event.key == "Backspace") letterIndex == lyricIndexLength + 1;
-    else return;
+  function comboReset() {
+    combo = 0;
+    comboCounter.textContent = "combo: " + combo;
   }
 
-  // only generate current letter when letter index is in bounds
-  // at the end of the lyric you can backspace
-  if (letterIndex <= lyricIndexLength) {
-    currentLetter = currentLyric.querySelector("#letter" + letterIndex);
-    trimmedContent = currentLetter.textContent.trim();
+  function pointsCalc(isNewProgress) {
+    updateAccuracy();
 
-    //* spans have white space around the text content. need to trim it (also trims space characters)
-    trimmedContent == ""
-      ? (currentLetter.textContent = " ")
-      : (currentLetter.textContent = trimmedContent);
-  }
-  // handles word deletion (ctrl + backspace)
-  if (
-    (event.metaKey || event.altKey || event.ctrlKey) &&
-    event.key == "Backspace"
-  ) {
-    handleBackspace("word");
-    return;
-  } else if (event.key == "Backspace") {
-    handleBackspace("character");
-  } else if (event.key == currentLetter.textContent) {
-    if (currentLetter.textContent == " ") {
-      spaceArray.push(parseInt(currentLetter.id.slice(6)));
+    if (isNewProgress) {
+      highestLetterIndex = letterIndex;
+      combo++;
+      totalPoints += accuracy * (300 * (combo / 88));
     }
-    currentLetter.classList.add("correct");
 
-    highestLetterIndex < letterIndex
-      ? (highestLetterIndex = letterIndex)
-      : highestLetterIndex;
+    comboCounter.textContent = "combo: " + combo;
+    totalPointsOutput.textContent = "points: " + Math.round(totalPoints);
+  }
 
-    letterIndex++;
-    pointsCalc();
-  } else {
-    // if it's wrong
-    currentLetter.classList.add("wrong");
-    letterIndex++;
-    mistakes++;
+  function handleBackspace(type) {
+    if (letterIndex <= 0) {
+      return;
+    }
+
+    const lastSpaceIndex = spaceIndices[spaceIndices.length - 1];
+    if (letterIndex === lastSpaceIndex + 1 && lastSpaceIndex !== -1) {
+      spaceIndices.pop();
+    }
+
+    if (type === "character") {
+      letterIndex--;
+      const currentLetter = currentLetters[letterIndex];
+      if (currentLetter.classList.contains("wrong")) {
+        mistakes--;
+      }
+      currentLetter.classList.remove("wrong", "correct");
+    } else {
+      const stopSpaceIndex = spaceIndices[spaceIndices.length - 1];
+      for (let i = letterIndex - 1; i > stopSpaceIndex; i--) {
+        const letter = currentLetters[i];
+        if (letter.classList.contains("wrong")) {
+          mistakes--;
+        }
+        letter.classList.remove("wrong", "correct");
+      }
+      letterIndex = stopSpaceIndex + 1;
+    }
 
     updateAccuracy();
     comboReset();
-  }
-}
-
-function comboReset() {
-  if (comboArray[comboArray.length - 1] != 0) {
-    comboArray.push(0);
+    syncCurrentLetter();
   }
 
-  comboCounter.innerHTML = "combo: " + comboArray[comboArray.length - 1];
-}
-
-function pointsCalc() {
-  updateAccuracy();
-
-  if (letterIndex > highestLetterIndex) {
-    comboArray[comboArray.length - 1]++;
-    totalPoints += accuracy * (300 * (comboArray[comboArray.length - 1] / 88));
-  }
-
-  comboCounter.innerHTML = "combo: " + comboArray[comboArray.length - 1];
-  totalPointsOutput.innerHTML = "points: " + Math.round(totalPoints);
-
-  // prevents point farming on the last letter
-  if (letterIndex == lyricIndexLength + 1) highestLetterIndex = letterIndex;
-}
-
-function handleBackspace(type) {
-  // if the character is a space then remove the space index (will be the previous space index)
-  if (
-    letterIndex == spaceArray[spaceArray.length - 1] + 1 &&
-    spaceArray[spaceArray.length - 1] != 0
-  ) {
-    spaceArray.pop();
-  }
-
-  if (type == "character") {
-    // as long as the current letter not the first letter
-    if (letterIndex > 1) {
-      letterIndex--;
-      currentLetter = currentLyric.querySelector("#letter" + letterIndex);
-
-      if (currentLetter.classList.contains("wrong")) mistakes--;
-      updateAccuracy();
-      currentLetter.classList.remove("wrong", "correct");
+  function updateAccuracy() {
+    if (totalCharacters === 0) {
+      accuracy = 1;
+      accuracyOutput.textContent = "accuracy 100%";
+      return;
     }
-  } else {
-    // removes the classes from the ctrl backspaced word
-    for (let i = letterIndex - 1; i >= spaceArray[spaceArray.length - 1]; i--) {
-      if (i < 1) break;
-      currentLetter = currentLyric.querySelector("#letter" + i);
-
-      if (currentLetter.classList.contains("wrong")) mistakes--;
-      currentLetter.classList.remove("wrong", "correct");
-    }
-    // plus 1 to get the index after the space
-    letterIndex = spaceArray[spaceArray.length - 1] + 1;
-    updateAccuracy();
+    accuracy = Math.max(0, (totalCharacters - mistakes) / totalCharacters);
+    accuracyOutput.textContent = "accuracy " + Math.round(accuracy * 100) + "%";
   }
-  // reset combo on any backspace
-  comboReset();
-}
-
-function updateAccuracy() {
-  accuracy = (totalCharacters - mistakes) / totalCharacters;
-  accuracyOutput.innerHTML = "accuracy " + Math.round(accuracy * 100) + "%";
-}
+})();

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
-  <link rel="stylesheet" href="/style/style.css" />
-  <link rel="stylesheet" href="/style/play.css" />
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/style/style.css" />
+    <link rel="stylesheet" href="/style/play.css" />
     <title>Lyrically | A mix of typing and music</title>
   </head>
   <body>
@@ -22,64 +22,45 @@
     </form>
 
     <div id="statsContainer">
-      <input type="text" id="charInput">
+      <input type="text" id="charInput" />
       <div id="comboCounter"></div>
       <div id="totalPointsOutput"></div>
       <div id="accuracyOutput"></div>
     </div>
 
     <div id="content-container">
-
       <div id="lyrics-background">
-        <div class="circle" id="circle1"></div>
-        <div class="circle" id="circle2"></div>
+        <% if (thumbnailUrl) { %>
+        <img class="bg-layer bg-layer-1" src="<%= thumbnailUrl %>" alt="" aria-hidden="true" />
+        <img class="bg-layer bg-layer-2" src="<%= thumbnailUrl %>" alt="" aria-hidden="true" />
+        <% } %>
+        <div class="bg-scrim" aria-hidden="true"></div>
       </div>
 
-      <style> .circle {background-image: url(<%= thumbnailUrl %>)} </style>
-      
       <div id="lyrics-container">
-        <!--! Prettier formatter does not properly format ejs code -->
-        <% if (typeof lyrics != "undefined" && lyrics != null) { %> 
-
-        <% const arr = lyrics%>
-        <% for (let i = 0; i < arr.length; ++i) { 
-          let res = arr[i];
-        %>
-        <% if (res != "") { %>
-            <div id="<%= "lyric" + (i+1) %>" class="hidden lyric">
-            <% 
-            for (let e = 0; e < res.length; e++) { %>
-              <span id="<%= "letter" + (e+1) %>" class="letter">
-                <%= res[e] %>
-              </span>
-              <% } %>
-          </div>
-        <% } %>
-        <% } %>
-        <% } %>
-      <div id="skipIntro" class="hidden lyric">
-        <span>[music] (press space to skip)</span>
+        <div id="lyrics-viewport"<% if (lyricsData.kind === "unsynced") { %> class="is-unsynced"<% } %>>
+          <% if (lyricsData.lines.length === 0) { %>
+          <div class="empty-lyrics">No lyrics found for this track.</div>
+          <% } else { %>
+          <div id="lyrics-track"><% for (let i = 0; i < lyricsData.lines.length; i++) { const text = lyricsData.lines[i].text; const lineClass = lyricsData.kind === "synced" ? "future" : "unsynced"; %><div class="lyric <%= lineClass %>" data-index="<%= i %>"><% let j = 0; while (j < text.length) { if (text[j] === " ") { %><span class="letter space"> </span><% j++; } else { %><span class="word"><% while (j < text.length && text[j] !== " ") { %><span class="letter"><%= text[j] %></span><% j++; } %></span><% } } %></div><% } %></div>
+          <% } %>
         </div>
+        <div id="skipIntro">[music] (press space to skip)</div>
       </div>
-  </div>
-
-  
-
+    </div>
 
     <iframe
       id="audio-player"
       width="560"
       height="315"
-      src="<%= typeof ytUrl == "undefined" ? "": ytUrl%>"
+      src="<%= typeof ytUrl === 'undefined' ? '' : ytUrl %>"
       title="YouTube video player"
       frameborder="0"
       referrerpolicy="strict-origin-when-cross-origin"
     ></iframe>
-</body>
 
-  <script defer> let timestamps = [<%= timestampsArr %>];</script>
-
-  <script type="text/javascript" src="/script/play.js" defer></script>
-  <script type="text/javascript" src="/script/checker.js" defer></script>
-
+    <script id="lyrics-data" type="application/json"><%- JSON.stringify(lyricsData.kind === "synced" ? { kind: "synced", times: lyricsData.lines.map((l) => l.time) } : { kind: "unsynced" }).replace(/</g, "\\u003c") %></script>
+    <script type="text/javascript" src="/script/play.js" defer></script>
+    <script type="text/javascript" src="/script/checker.js" defer></script>
+  </body>
 </html>

@@ -16,9 +16,32 @@ export type MusicData = [
   thumbnailUrl: string,
 ];
 
-export interface LrclibResponse {
-  id?: number;
-  name?: string;
+export interface SyncedLyricLine {
+  time: number;
+  text: string;
+}
+
+export interface UnsyncedLyricLine {
+  time: null;
+  text: string;
+}
+
+export type LyricsContent =
+  | { kind: "synced"; lines: SyncedLyricLine[] }
+  | { kind: "unsynced"; lines: UnsyncedLyricLine[] };
+
+export interface SongData {
+  youtubeUrl: string;
+  thumbnailUrl: string;
+  lyrics: LyricsContent;
+  trackName?: string;
+  artistName?: string;
+  albumName?: string;
+  duration?: number;
+  instrumental?: boolean;
+}
+
+interface LrclibPayload {
   trackName?: string;
   artistName?: string;
   albumName?: string;
@@ -26,22 +49,106 @@ export interface LrclibResponse {
   instrumental?: boolean;
   plainLyrics?: string;
   syncedLyrics?: string;
-  [key: string]: any;
 }
 
-export interface SongData extends Omit<LrclibResponse, "plainLyrics"> {
-  plainLyrics: string[];
-  youtubeUrl: string;
-  timestamps: number[];
-  thumbnailUrl: string;
+const SYNCED_LINE_RE = /^\[(\d{2,}):(\d{2}(?:\.\d{1,3})?)\]\s?(.*)$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const fetchOptions: RequestInit = {
-  method: "GET",
-  headers: {
+function parseMusicData(raw: unknown): MusicData {
+  if (
+    !Array.isArray(raw) ||
+    raw.length !== 6 ||
+    typeof raw[0] !== "string" ||
+    typeof raw[1] !== "string" ||
+    typeof raw[2] !== "string" ||
+    typeof raw[3] !== "number" ||
+    !Number.isFinite(raw[3]) ||
+    typeof raw[4] !== "string" ||
+    typeof raw[5] !== "string"
+  ) {
+    throw new Error("ytmusic.py returned an unexpected MusicData payload");
+  }
+  return [raw[0], raw[1], raw[2], raw[3], raw[4], raw[5]];
+}
+
+function parseLrclibPayload(raw: unknown): LrclibPayload {
+  if (!isRecord(raw)) {
+    throw new Error("LRCLIB returned an unexpected non-object response");
+  }
+
+  const payload: LrclibPayload = {};
+  if ("trackName" in raw && typeof raw.trackName === "string") {
+    payload.trackName = raw.trackName;
+  }
+  if ("artistName" in raw && typeof raw.artistName === "string") {
+    payload.artistName = raw.artistName;
+  }
+  if ("albumName" in raw && typeof raw.albumName === "string") {
+    payload.albumName = raw.albumName;
+  }
+  if (
+    "duration" in raw &&
+    typeof raw.duration === "number" &&
+    Number.isFinite(raw.duration)
+  ) {
+    payload.duration = raw.duration;
+  }
+  if ("instrumental" in raw && typeof raw.instrumental === "boolean") {
+    payload.instrumental = raw.instrumental;
+  }
+  if ("plainLyrics" in raw && typeof raw.plainLyrics === "string") {
+    payload.plainLyrics = raw.plainLyrics;
+  }
+  if ("syncedLyrics" in raw && typeof raw.syncedLyrics === "string") {
+    payload.syncedLyrics = raw.syncedLyrics;
+  }
+  return payload;
+}
+
+function parseSyncedLyrics(syncedLyrics: string): SyncedLyricLine[] {
+  const lines: SyncedLyricLine[] = [];
+  for (const rawLine of syncedLyrics.split(/\r?\n/)) {
+    const match = SYNCED_LINE_RE.exec(rawLine);
+    if (!match) continue;
+
+    const minutes = Number(match[1]);
+    const seconds = Number(match[2]);
+    const text = match[3].trim();
+    if (text === "" || !Number.isFinite(minutes) || !Number.isFinite(seconds)) {
+      continue;
+    }
+
+    lines.push({ time: minutes * 60 + seconds, text });
+  }
+  // Keep times non-decreasing for client binary search.
+  return lines.sort((a, b) => a.time - b.time);
+}
+
+function parsePlainLyrics(plainLyrics: string): UnsyncedLyricLine[] {
+  return plainLyrics
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((text) => text !== "")
+    .map((text) => ({ time: null, text }));
+}
+
+function buildFetchOptions(): RequestInit {
+  const headers: Record<string, string> = {
     "User-Agent": "Lyrically 0.0.0 (https://github.com/darren-weng/Lyrically)",
-  },
-};
+  };
+  const appId = process.env.LRCLIB_APP_ID?.trim();
+  const apiKey = process.env.LRCLIB_API_KEY?.trim();
+  if (appId) {
+    headers["Lrclib-App-Id"] = appId;
+  }
+  if (apiKey) {
+    headers["Lrclib-Api-Key"] = apiKey;
+  }
+  return { method: "GET", headers };
+}
 
 const rootUrl = "https://lrclib.net/api/";
 let kuroshiroInit = false;
@@ -83,8 +190,8 @@ export function getMusicData(track: string): Promise<MusicData> {
         );
       }
       try {
-        const musicData = JSON.parse(stdoutData) as MusicData;
-        resolve(musicData);
+        const parsed: unknown = JSON.parse(stdoutData);
+        resolve(parseMusicData(parsed));
       } catch (error) {
         reject(error);
       }
@@ -122,63 +229,87 @@ export async function getLyrics(track: string): Promise<SongData> {
 
   console.log(url);
 
-  const response = await fetch(url, fetchOptions);
-  const rawSongData = (await response.json()) as LrclibResponse;
-  console.log(rawSongData);
+  const response = await fetch(url, buildFetchOptions());
+  if (!response.ok) {
+    if (response.status === 429) {
+      throw new Error(
+        `LRCLIB rate limit exceeded (HTTP 429) for "${musicData[0]}" by "${musicData[1]}"`
+      );
+    }
+    throw new Error(
+      `LRCLIB request failed with HTTP ${response.status} ${response.statusText}`
+    );
+  }
 
-  const songData: SongData = {
-    ...rawSongData,
-    plainLyrics: [],
-    youtubeUrl:
-      "https://www.youtube.com/embed/" + musicData[4] + "?enablejsapi=1",
-    timestamps: [],
-    thumbnailUrl: musicData[5],
-  };
+  const rawJson: unknown = await response.json();
+  const payload = parseLrclibPayload(rawJson);
 
-  // pulls timestamps from synced lyrics string
-  const syncedLyricsArr = songData.syncedLyrics
-    ? songData.syncedLyrics.split("\n")
+  const syncedLines = payload.syncedLyrics
+    ? parseSyncedLyrics(payload.syncedLyrics)
     : [];
-  const timestampArr: number[] = [];
 
-  for (let i = 0; i < syncedLyricsArr.length; ++i) {
-    // removes all timestamps with no lyrics
-    const line = syncedLyricsArr[i].substring(10);
-    if (line === " ") continue;
-
-    // gets timestamp in seconds
-    const min = parseFloat(syncedLyricsArr[i].substring(1, 3));
-    const sec = parseFloat(syncedLyricsArr[i].substring(4, 9));
-    const timestamp = min * 60 + sec;
-
-    if (!isNaN(timestamp)) {
-      timestampArr.push(timestamp);
+  let lyrics: LyricsContent | null = null;
+  if (syncedLines.length > 0) {
+    const transliterated = await transliterateLines(
+      syncedLines.map((line) => line.text)
+    );
+    const lines: SyncedLyricLine[] = [];
+    for (let i = 0; i < syncedLines.length; i++) {
+      const text = transliterated[i];
+      if (text !== "") {
+        lines.push({ time: syncedLines[i].time, text });
+      }
+    }
+    if (lines.length > 0) {
+      lyrics = { kind: "synced", lines };
     }
   }
 
-  // * ------------------- romanization starts here ---------------------- * //
-  // gets rid of empty lines and creates an array
-  const rawLyrics = rawSongData.plainLyrics ?? "";
-  const lyricsArr = rawLyrics.split("\n").filter((item) => item !== "");
+  if (lyrics === null) {
+    const plainLines = payload.plainLyrics
+      ? parsePlainLyrics(payload.plainLyrics)
+      : [];
+    const transliterated = await transliterateLines(
+      plainLines.map((line) => line.text)
+    );
+    const lines: UnsyncedLyricLine[] = transliterated
+      .filter((text) => text !== "")
+      .map((text) => ({ time: null, text }));
+    lyrics = { kind: "unsynced", lines };
+  }
 
-  if (rawLyrics && Kuroshiro.Util.hasHiragana(rawLyrics)) {
+  return {
+    youtubeUrl:
+      "https://www.youtube.com/embed/" + musicData[4] + "?enablejsapi=1",
+    thumbnailUrl: musicData[5],
+    lyrics,
+    ...(payload.trackName !== undefined ? { trackName: payload.trackName } : {}),
+    ...(payload.artistName !== undefined
+      ? { artistName: payload.artistName }
+      : {}),
+    ...(payload.albumName !== undefined ? { albumName: payload.albumName } : {}),
+    ...(payload.duration !== undefined ? { duration: payload.duration } : {}),
+    ...(payload.instrumental !== undefined
+      ? { instrumental: payload.instrumental }
+      : {}),
+  };
+}
+
+async function transliterateLines(texts: string[]): Promise<string[]> {
+  if (texts.length === 0) {
+    return [];
+  }
+
+  const joinedText = texts.join("\n");
+  if (Kuroshiro.Util.hasHiragana(joinedText)) {
     if (!kuroshiroInit) {
       await kuroshiro.init(new KuromojiAnalyzer());
       kuroshiroInit = true;
     }
-    const decodedArr = await transliterateJapanese(lyricsArr);
-    songData.plainLyrics = decodedArr;
-  } else {
-    const decodedArr: string[] = [];
-    for (let i = 0; i < lyricsArr.length; i++) {
-      decodedArr.push(unidecode(lyricsArr[i].replace(/\s+/g, " ")));
-    }
-    songData.plainLyrics = decodedArr;
+    return transliterateJapanese(texts);
   }
 
-  songData.timestamps = timestampArr;
-
-  return songData;
+  return texts.map((text) => unidecode(text).replace(/\s+/g, " ").trim());
 }
 
 export async function transliterateJapanese(
@@ -186,21 +317,18 @@ export async function transliterateJapanese(
 ): Promise<string[]> {
   const transliteratedArr: string[] = [];
 
-  for (let i = 0; i < array.length; i++) {
-    let converted = await kuroshiro.convert(array[i], {
+  for (const item of array) {
+    const converted = await kuroshiro.convert(item, {
       mode: "spaced",
       to: "romaji",
     });
-    // removes spaces before and after an apostrophe, removes quotes, removes extra spaces
-    converted = unidecode(
-      converted
-        .replace(/\s*'\s*/g, "'") // Remove spaces before and after an apostrophe
-        .replace(/["()]/g, "") // Remove all instances of quotes
-        .replace(/\s+/g, " ") // Replace multiple spaces with a single space
-        .trim()
-    );
+    const normalized = unidecode(
+      converted.replace(/\s*'\s*/g, "'").replace(/["()]/g, "")
+    )
+      .replace(/\s+/g, " ")
+      .trim();
 
-    transliteratedArr.push(converted);
+    transliteratedArr.push(normalized);
   }
 
   return transliteratedArr;
