@@ -22,13 +22,23 @@
     </form>
 
     <div id="statsContainer">
-      <input type="text" id="charInput" />
       <div id="comboCounter"></div>
       <div id="totalPointsOutput"></div>
       <div id="accuracyOutput"></div>
+      <button type="button" id="restartBtn">Restart</button>
     </div>
 
     <div id="content-container">
+      <input
+        type="text"
+        id="charInput"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        tabindex="-1"
+        aria-label="Type lyrics"
+      />
       <div id="lyrics-background">
         <% if (thumbnailUrl) { %>
         <img class="bg-layer bg-layer-1" src="<%= thumbnailUrl %>" alt="" aria-hidden="true" />
@@ -56,6 +66,9 @@
       src="<%= typeof ytUrl === 'undefined' ? '' : ytUrl %>"
       title="YouTube video player"
       frameborder="0"
+      allow="autoplay"
+      tabindex="-1"
+      aria-hidden="true"
       referrerpolicy="strict-origin-when-cross-origin"
     ></iframe>
 

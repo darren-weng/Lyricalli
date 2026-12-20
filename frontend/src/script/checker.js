@@ -84,6 +84,44 @@
     syncCurrentLetter();
   });
 
+  function resetGame() {
+    currentLyric = null;
+    currentLetters = [];
+    currentLetterEl = null;
+    activeLineIndex = -1;
+    letterIndex = 0;
+    spaceIndices = [-1];
+    highestLetterIndex = 0;
+    totalCharacters = 0;
+    mistakes = 0;
+    combo = 0;
+    totalPoints = 0;
+    accuracy = 1;
+
+    if (lyricsTrack) {
+      const letters = lyricsTrack.querySelectorAll(".letter");
+      for (let i = 0; i < letters.length; i++) {
+        letters[i].classList.remove("correct", "wrong", "current");
+      }
+    }
+
+    if (charInput) {
+      charInput.value = "";
+    }
+
+    if (comboCounter) {
+      comboCounter.textContent = "combo: 0";
+    }
+    if (totalPointsOutput) {
+      totalPointsOutput.textContent = "points: 0";
+    }
+    if (accuracyOutput) {
+      accuracyOutput.textContent = "accuracy 100%";
+    }
+  }
+
+  window.addEventListener("gamerestart", resetGame);
+
   if (charInput) {
     charInput.addEventListener("keydown", inputHandler);
   }

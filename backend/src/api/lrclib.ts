@@ -280,7 +280,9 @@ export async function getLyrics(track: string): Promise<SongData> {
 
   return {
     youtubeUrl:
-      "https://www.youtube.com/embed/" + musicData[4] + "?enablejsapi=1",
+      "https://www.youtube.com/embed/" +
+      musicData[4] +
+      "?enablejsapi=1&controls=0&disablekb=1&rel=0",
     thumbnailUrl: musicData[5],
     lyrics,
     ...(payload.trackName !== undefined ? { trackName: payload.trackName } : {}),
