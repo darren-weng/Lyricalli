@@ -4,31 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="/style/style.css" />
+    <link rel="stylesheet" href="/style/search-header.css" />
     <link rel="stylesheet" href="/style/play.css" />
     <title>Lyrically | A mix of typing and music</title>
   </head>
   <body>
-    <form id="search-form" action="play" method="POST">
-      <div>
-        <label for="songName">Song:</label>
-        <input
-          type="text"
-          id="songName"
-          name="songName"
-          placeholder="Song Name"
-        />
+<%- include("partials/search-header", { brandHref: "/" }) %>
+
+    <main class="play-main">
+      <div id="statsContainer">
+        <div id="comboCounter"></div>
+        <div id="totalPointsOutput"></div>
+        <div id="accuracyOutput"></div>
+        <button type="button" id="restartBtn">Restart</button>
       </div>
-      <input type="submit" value="Submit" />
-    </form>
 
-    <div id="statsContainer">
-      <div id="comboCounter"></div>
-      <div id="totalPointsOutput"></div>
-      <div id="accuracyOutput"></div>
-      <button type="button" id="restartBtn">Restart</button>
-    </div>
-
-    <div id="content-container">
+      <div id="content-container">
       <input
         type="text"
         id="charInput"
@@ -58,6 +49,7 @@
         <div id="skipIntro">[music] (press space to skip)</div>
       </div>
     </div>
+    </main>
 
     <iframe
       id="audio-player"
@@ -73,6 +65,7 @@
     ></iframe>
 
     <script id="lyrics-data" type="application/json"><%- JSON.stringify(lyricsData.kind === "synced" ? { kind: "synced", times: lyricsData.lines.map((l) => l.time) } : { kind: "unsynced" }).replace(/</g, "\\u003c") %></script>
+    <script type="text/javascript" src="/script/search-header.js" defer></script>
     <script type="text/javascript" src="/script/play.js" defer></script>
     <script type="text/javascript" src="/script/checker.js" defer></script>
   </body>

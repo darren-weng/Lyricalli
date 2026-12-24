@@ -1,19 +1,30 @@
 @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap");
 
+html {
+  background-color: #121212;
+}
+
 body {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  align-items: center;
+  align-items: stretch;
   min-height: 100vh;
-  padding: 16px 24px;
-  gap: 12px;
-  background-color: #f0f0f0;
+  padding: 0;
   margin: 0;
+  background-color: #121212;
+  color: #ffffff;
+  overflow-x: clip;
 }
 
-#search-form {
-  align-self: flex-start;
+.play-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 4px 24px 28px;
+  width: 100%;
 }
 
 #statsContainer {
@@ -21,7 +32,10 @@ body {
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  width: min(92vw, 960px);
+  gap: 16px;
+  width: min(75vw, 1200px);
+  color: #b3b3b3;
+  font-size: 0.9rem;
 }
 
 #content-container {
@@ -30,8 +44,8 @@ body {
   align-items: center;
   justify-content: center;
   background-color: #0b1116;
-  width: min(92vw, 960px);
-  height: clamp(360px, 58vh, 620px);
+  width: min(75vw, 1200px);
+  height: clamp(420px, 72vh, 760px);
   position: relative;
   border-radius: 25px;
   overflow: hidden;
@@ -161,6 +175,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 1.35rem;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
   padding: 2rem clamp(1.75rem, 5vw, 4rem);
   transform: translate3d(0, 0, 0);
   transition: transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -175,7 +192,7 @@ body {
   display: block;
   text-align: left;
   font-weight: 700;
-  font-size: clamp(1.35rem, 2.3vw, 2.15rem);
+  font-size: clamp(1.5rem, 2.5vw, 2.35rem);
   line-height: 1.25;
   letter-spacing: -0.015em;
   color: rgba(255, 255, 255, 0.38);
@@ -309,13 +326,6 @@ body {
   text-align: center;
 }
 
-input,
-#comboCounter,
-#totalPointsOutput,
-#accuracyOutput {
-  margin-top: 10px;
-}
-
 #charInput {
   position: absolute;
   width: 1px;
@@ -340,24 +350,50 @@ input,
 }
 
 #restartBtn {
-  margin-top: 10px;
+  margin-top: 0;
   padding: 0.35rem 0.85rem;
-  border: 1px solid #c6cbd1;
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 6px;
-  background-color: #ffffff;
-  color: #1f2328;
+  background-color: #242424;
+  color: #ffffff;
   font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
 }
 
 #restartBtn:hover {
-  background-color: #f6f8fa;
+  background-color: #2a2a2a;
 }
 
 #restartBtn:focus-visible {
-  outline: 2px solid #0969da;
+  outline: 2px solid #ffffff;
   outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .play-main {
+    padding: 4px 12px 16px;
+  }
+
+  #statsContainer,
+  #content-container {
+    width: 100%;
+  }
+
+  #statsContainer {
+    font-size: 0.75rem;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  #content-container {
+    height: clamp(380px, 68vh, 620px);
+    border-radius: 18px;
+  }
+
+  .lyric {
+    font-size: clamp(1.2rem, 4.8vw, 1.55rem);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

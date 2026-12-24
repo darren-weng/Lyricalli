@@ -1,0 +1,29 @@
+<%
+  const resolvedBrandHref =
+    typeof brandHref === "string" && brandHref.trim() ? brandHref : "/";
+-%>
+    <header class="topbar">
+      <a class="brand" href="<%= resolvedBrandHref %>">Lyricalli</a>
+      <form class="search-form" method="POST" action="/play">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+        </svg>
+        <input
+          id="search-input"
+          class="search-input"
+          name="songName"
+          type="search"
+          value=""
+          placeholder="What do you want to play?"
+          autocomplete="off"
+          aria-label="Search for a song to play"
+        />
+        <button
+          type="button"
+          id="clear-search"
+          class="clear-btn"
+          aria-label="Clear search"
+        >&times;</button>
+      </form>
+    </header>

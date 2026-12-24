@@ -48,7 +48,8 @@
     : [];
   const skipIntro = document.getElementById("skipIntro");
   const charInput = document.getElementById("charInput");
-  const songNameInput = document.getElementById("songName");
+  const searchInput = document.getElementById("search-input");
+  const clearSearchBtn = document.getElementById("clear-search");
   const audioPlayer = document.getElementById("audio-player");
   const restartBtn = document.getElementById("restartBtn");
 
@@ -279,8 +280,15 @@
     }
   }
 
+  function isSearchControlFocused() {
+    return Boolean(
+      (searchInput && document.activeElement === searchInput) ||
+        (clearSearchBtn && document.activeElement === clearSearchBtn)
+    );
+  }
+
   function keydownHandler(event) {
-    if (document.activeElement === songNameInput) {
+    if (isSearchControlFocused()) {
       return;
     }
     if (event.key === "Tab" && !event.shiftKey && restartBtn) {
@@ -394,7 +402,7 @@
     firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
   }
 
-  if (document.activeElement !== songNameInput) {
+  if (!isSearchControlFocused()) {
     focusInput();
   }
 })();
