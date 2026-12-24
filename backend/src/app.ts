@@ -4,6 +4,9 @@ import bodyParser from "body-parser";
 import path from "path";
 import fs from "fs";
 import { getLyrics } from "./api/lrclib";
+import { browseCatalog } from "./api/search";
+import { createBrowseCache } from "./api/browse-cache";
+import { createSearchHandler } from "./routes/search";
 
 const app = express();
 const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
@@ -24,6 +27,7 @@ function findFrontendDir(): string {
 
 const frontendSrcDir = findFrontendDir();
 const htmlDir = path.join(frontendSrcDir, "html");
+const browseCache = createBrowseCache(() => browseCatalog(25));
 
 // necessary to pull data from POST
 const urlencodedParser = bodyParser.urlencoded({ extended: false });
@@ -56,18 +60,23 @@ app.post(
         console.error("Error retrieving lyrics:", error);
         res.status(500).send("Error retrieving song lyrics");
       });
-  }
+  },
 );
 
-app.get("/search", (_: Request, res: Response) => {
-  res.render(path.join(htmlDir, "search-page"));
-});
+app.get(
+  "/search",
+  createSearchHandler({
+    getBrowseSnapshot: () => browseCache.getSnapshot(),
+    viewPath: path.join(htmlDir, "search-page"),
+  }),
+);
 
 export { app };
 
 if (process.env.NODE_ENV !== "test") {
   app.listen(port, () => {
     console.log("App listening on port " + port);
+    browseCache.warm();
   });
 }
 

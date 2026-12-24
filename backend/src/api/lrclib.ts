@@ -1,9 +1,7 @@
 import Kuroshiro from "kuroshiro";
 import KuromojiAnalyzer from "kuroshiro-analyzer-kuromoji";
 import unidecode from "unidecode";
-import { spawn } from "child_process";
-import path from "path";
-import fs from "fs";
+import { runYtMusicScript } from "./ytmusic-runner";
 
 const kuroshiro = new Kuroshiro();
 
@@ -153,54 +151,10 @@ function buildFetchOptions(): RequestInit {
 const rootUrl = "https://lrclib.net/api/";
 let kuroshiroInit = false;
 
-function findYtMusicScript(): string {
-  const candidates = [
-    path.join(__dirname, "ytmusic.py"),
-    path.resolve(process.cwd(), "backend", "src", "api", "ytmusic.py"),
-    path.join(__dirname, "..", "..", "backend", "src", "api", "ytmusic.py"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return path.resolve(process.cwd(), "backend", "src", "api", "ytmusic.py");
-}
-
-export function getMusicData(track: string): Promise<MusicData> {
-  return new Promise((resolve, reject) => {
-    const pythonScript = findYtMusicScript();
-    const pythonChild = spawn("python3", [pythonScript, track]);
-
-    let stdoutData = "";
-    let stderrData = "";
-
-    pythonChild.stdout.on("data", (data: Buffer) => {
-      stdoutData += data.toString();
-    });
-
-    pythonChild.stderr.on("data", (data: Buffer) => {
-      stderrData += data.toString();
-    });
-
-    pythonChild.on("close", (code: number | null) => {
-      if (code !== 0) {
-        return reject(
-          new Error(`Python process exited with code ${code}: ${stderrData}`)
-        );
-      }
-      try {
-        const parsed: unknown = JSON.parse(stdoutData);
-        resolve(parseMusicData(parsed));
-      } catch (error) {
-        reject(error);
-      }
-    });
-
-    pythonChild.on("error", (err: Error) => {
-      reject(err);
-    });
-  });
+export async function getMusicData(track: string): Promise<MusicData> {
+  const stdout = await runYtMusicScript(["song", track], { timeoutMs: 10_000 });
+  const parsed: unknown = JSON.parse(stdout);
+  return parseMusicData(parsed);
 }
 
 // returns synced and unsynced lyrics + youtube link

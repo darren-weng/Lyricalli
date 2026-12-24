@@ -1,12 +1,267 @@
+<%
+  function initialsFor(label) {
+    const cleaned = String(label || "").trim().replace(/\s+/g, " ");
+    if (!cleaned) return "?";
+    const words = cleaned.split(" ");
+    if (words.length >= 2) {
+      const first = Array.from(words[0])[0] || "";
+      const second = Array.from(words[1])[0] || "";
+      return (first + second).toUpperCase();
+    }
+    return Array.from(words[0]).slice(0, 2).join("").toUpperCase();
+  }
+
+  function fallbackToneClass(label) {
+    const text = String(label || "");
+    let sum = 0;
+    for (const ch of text) {
+      sum += ch.codePointAt(0) || 0;
+    }
+    return "art-tone-" + (sum % 6);
+  }
+%>
 <!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="../style/style.css" />
-    <title>Lyrically | Search</title>
+    <link rel="stylesheet" href="/style/style.css" />
+    <link rel="stylesheet" href="/style/search-page.css" />
+    <script src="/script/search-page.js" defer></script>
+    <title>Lyricalli | Search</title>
   </head>
-  <body>
-    <input type="text" />
+  <body class="search-page">
+    <header class="topbar">
+      <a class="brand" href="/">Lyricalli</a>
+      <form class="search-form" method="POST" action="/play">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+        </svg>
+        <input
+          id="search-input"
+          class="search-input"
+          name="songName"
+          type="search"
+          value=""
+          placeholder="What do you want to play?"
+          autocomplete="off"
+          aria-label="Search for a song to play"
+        />
+        <button
+          type="button"
+          id="clear-search"
+          class="clear-btn"
+          aria-label="Clear search"
+        >&times;</button>
+      </form>
+    </header>
+
+    <main class="search-main">
+      <% if (state.kind === "error") { %>
+        <section class="status-panel" role="alert" aria-labelledby="status-heading">
+          <h1 id="status-heading"><%= state.message %></h1>
+          <p>YouTube Music did not return results in time. Try reloading in a moment.</p>
+          <a class="retry-btn" href="/search">Try again</a>
+        </section>
+      <% } else if (state.kind === "empty") { %>
+        <section class="status-panel" aria-labelledby="status-heading">
+          <h1 id="status-heading">Catalog is temporarily empty</h1>
+          <p>Top charts are not available right now. Try reloading in a moment.</p>
+          <a class="retry-btn" href="/search">Try again</a>
+        </section>
+      <% } else { %>
+        <h1 class="sr-only">Top 25 charts</h1>
+
+        <% if (state.results.songs.length > 0) { %>
+          <section class="shelf-section" aria-labelledby="songs-heading">
+            <div class="shelf-header">
+              <h2 id="songs-heading" class="shelf-title">Top 25 songs</h2>
+              <div class="shelf-controls">
+                <button
+                  type="button"
+                  class="scroll-arrow"
+                  data-dir="-1"
+                  data-target="songs-track"
+                  aria-label="Scroll Top 25 songs left"
+                  disabled
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="scroll-arrow"
+                  data-dir="1"
+                  data-target="songs-track"
+                  aria-label="Scroll Top 25 songs right"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div id="songs-track" class="shelf-track">
+              <% for (const song of state.results.songs) { %>
+                <% const initials = initialsFor(song.title); %>
+                <% const toneClass = fallbackToneClass(song.title); %>
+                <form class="card-slot" method="POST" action="/play">
+                  <input
+                    type="hidden"
+                    name="songName"
+                    value="<%= song.title %> <%= song.artist %>"
+                  />
+                  <button type="submit" class="card">
+                    <div class="art-wrap">
+                      <% if (song.thumbnailUrl) { %>
+                        <img
+                          src="<%= song.thumbnailUrl %>"
+                          data-fallback-src="<%= song.fallbackThumbnailUrl %>"
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                        />
+                        <div class="art-fallback <%= toneClass %> is-hidden" aria-hidden="true"><%= initials %></div>
+                      <% } else { %>
+                        <div class="art-fallback <%= toneClass %>" aria-hidden="true"><%= initials %></div>
+                      <% } %>
+                      <span class="play-fab" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                          <path d="M8 5.14v14l11-7-11-7z"></path>
+                        </svg>
+                      </span>
+                    </div>
+                    <div class="card-meta">
+                      <span class="card-title"><%= song.title %></span>
+                      <span class="card-sub"><%= song.artist %></span>
+                    </div>
+                  </button>
+                </form>
+              <% } %>
+            </div>
+          </section>
+        <% } %>
+
+        <% if (state.results.albums.length > 0) { %>
+          <section class="shelf-section" aria-labelledby="albums-heading">
+            <div class="shelf-header">
+              <h2 id="albums-heading" class="shelf-title">Top 25 albums</h2>
+              <div class="shelf-controls">
+                <button
+                  type="button"
+                  class="scroll-arrow"
+                  data-dir="-1"
+                  data-target="albums-track"
+                  aria-label="Scroll Top 25 albums left"
+                  disabled
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="scroll-arrow"
+                  data-dir="1"
+                  data-target="albums-track"
+                  aria-label="Scroll Top 25 albums right"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div id="albums-track" class="shelf-track">
+              <% for (const album of state.results.albums) { %>
+                <% const initials = initialsFor(album.title); %>
+                <% const toneClass = fallbackToneClass(album.title); %>
+                <a class="card card-slot" href="/album/<%= encodeURIComponent(album.browseId) %>">
+                  <div class="art-wrap">
+                    <% if (album.thumbnailUrl) { %>
+                      <img
+                        src="<%= album.thumbnailUrl %>"
+                        data-fallback-src="<%= album.fallbackThumbnailUrl %>"
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                      />
+                      <div class="art-fallback <%= toneClass %> is-hidden" aria-hidden="true"><%= initials %></div>
+                    <% } else { %>
+                      <div class="art-fallback <%= toneClass %>" aria-hidden="true"><%= initials %></div>
+                    <% } %>
+                  </div>
+                  <div class="card-meta">
+                    <span class="card-title"><%= album.title %></span>
+                    <span class="card-sub"><%= album.type %><% if (album.artist) { %> &bull; <%= album.artist %><% } %></span>
+                  </div>
+                </a>
+              <% } %>
+            </div>
+          </section>
+        <% } %>
+
+        <% if (state.results.artists.length > 0) { %>
+          <section class="shelf-section" aria-labelledby="artists-heading">
+            <div class="shelf-header">
+              <h2 id="artists-heading" class="shelf-title">Top 25 artists</h2>
+              <div class="shelf-controls">
+                <button
+                  type="button"
+                  class="scroll-arrow"
+                  data-dir="-1"
+                  data-target="artists-track"
+                  aria-label="Scroll Top 25 artists left"
+                  disabled
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="scroll-arrow"
+                  data-dir="1"
+                  data-target="artists-track"
+                  aria-label="Scroll Top 25 artists right"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div id="artists-track" class="shelf-track">
+              <% for (const artist of state.results.artists) { %>
+                <% const initials = initialsFor(artist.name); %>
+                <% const toneClass = fallbackToneClass(artist.name); %>
+                <a class="card card-slot" href="/artist/<%= encodeURIComponent(artist.browseId) %>">
+                  <div class="art-wrap is-artist">
+                    <% if (artist.thumbnailUrl) { %>
+                      <img
+                        src="<%= artist.thumbnailUrl %>"
+                        data-fallback-src="<%= artist.fallbackThumbnailUrl %>"
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                      />
+                      <div class="art-fallback <%= toneClass %> is-hidden" aria-hidden="true"><%= initials %></div>
+                    <% } else { %>
+                      <div class="art-fallback <%= toneClass %>" aria-hidden="true"><%= initials %></div>
+                    <% } %>
+                  </div>
+                  <div class="card-meta">
+                    <span class="card-title"><%= artist.name %></span>
+                    <span class="card-sub">Artist</span>
+                  </div>
+                </a>
+              <% } %>
+            </div>
+          </section>
+        <% } %>
+      <% } %>
+    </main>
   </body>
 </html>

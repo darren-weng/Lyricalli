@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import express from "express";
+import { createBrowseCache } from "../api/browse-cache";
+import type { SearchResults } from "../api/search";
+import { createSearchHandler, type SearchHandlerDeps } from "./search";
+
+const EMPTY_RESULTS: SearchResults = {
+  songs: [],
+  albums: [],
+  artists: [],
+};
+
+const BROWSE_RESULTS: SearchResults = {
+  songs: [
+    {
+      videoId: "browse-vid-1",
+      title: "Midnight Waltz",
+      artist: "Sample Trio",
+      album: "Evening Sessions",
+      albumId: "MPREb_browse1",
+      thumbnailUrl: "https://yt3.googleusercontent.com/b1=w544-h544-l90-rj",
+      fallbackThumbnailUrl:
+        "https://yt3.googleusercontent.com/b1=w120-h120-l90-rj",
+    },
+  ],
+  albums: [
+    {
+      browseId: "MPREb_browse1",
+      title: "Evening Sessions",
+      type: "Album",
+      artist: "Sample Trio",
+      year: "2024",
+      thumbnailUrl: "https://yt3.googleusercontent.com/ba1=w544-h544-l90-rj",
+      fallbackThumbnailUrl:
+        "https://yt3.googleusercontent.com/ba1=w120-h120-l90-rj",
+    },
+  ],
+  artists: [
+    {
+      browseId: "UCBrowseArtist0000000001",
+      name: "Sample Trio",
+      thumbnailUrl: "https://yt3.googleusercontent.com/bar1=w544-h544-p-l90-rj",
+      fallbackThumbnailUrl:
+        "https://yt3.googleusercontent.com/bar1=w120-h120-p-l90-rj",
+    },
+  ],
+};
+
+const SEARCH_VIEW_PATH = path.resolve(
+  __dirname,
+  "..",
+  "..",
+  "..",
+  "frontend",
+  "src",
+  "html",
+  "search-page"
+);
+
+function isAddressInfo(value: unknown): value is AddressInfo {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "port" in value &&
+    typeof value.port === "number"
+  );
+}
+
+async function startSearchServer(
+  t: TestContext,
+  deps: Omit<SearchHandlerDeps, "viewPath">
+): Promise<string> {
+  const app = express();
+  app.set("view engine", "ejs");
+  app.get(
+    "/search",
+    createSearchHandler({
+      ...deps,
+      viewPath: SEARCH_VIEW_PATH,
+    })
+  );
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+
+  t.after(async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  });
+
+  const address = server.address();
+  if (!isAddressInfo(address)) {
+    throw new Error("Expected TCP server address with numeric port");
+  }
+  return `http://127.0.0.1:${address.port}`;
+}
+
+test("createBrowseCache invokes loader once across concurrent and sequential calls", async () => {
+  let calls = 0;
+  let releaseLoad: ((value: SearchResults) => void) | null = null;
+
+  const cache = createBrowseCache(() => {
+    calls += 1;
+    return new Promise<SearchResults>((resolve) => {
+      releaseLoad = resolve;
+    });
+  });
+
+  const concurrent = [
+    cache.getSnapshot(),
+    cache.getSnapshot(),
+    cache.getSnapshot(),
+  ];
+  assert.equal(calls, 1);
+
+  if (releaseLoad === null) {
+    throw new Error("Expected loader promise to start immediately");
+  }
+  const finishLoad: (value: SearchResults) => void = releaseLoad;
+  finishLoad(BROWSE_RESULTS);
+
+  const concurrentResults = await Promise.all(concurrent);
+  const sequentialOne = await cache.getSnapshot();
+  const sequentialTwo = await cache.getSnapshot();
+
+  assert.equal(calls, 1);
+  for (const result of [...concurrentResults, sequentialOne, sequentialTwo]) {
+    assert.deepEqual(result, BROWSE_RESULTS);
+  }
+});
+
+test("createBrowseCache clears failed inFlight promise so the next call retries", async () => {
+  let calls = 0;
+  const cache = createBrowseCache(async () => {
+    calls += 1;
+    if (calls === 1) {
+      throw new Error("transient failure");
+    }
+    return BROWSE_RESULTS;
+  });
+
+  await assert.rejects(cache.getSnapshot(), /transient failure/);
+  const recovered = await cache.getSnapshot();
+
+  assert.equal(calls, 2);
+  assert.deepEqual(recovered, BROWSE_RESULTS);
+});
+
+test("createBrowseCache warm swallows loader errors without crashing", async () => {
+  const originalConsoleError = console.error;
+  const logged: unknown[][] = [];
+  console.error = (...args: unknown[]) => {
+    logged.push(args);
+  };
+
+  let calls = 0;
+  const cache = createBrowseCache(async () => {
+    calls += 1;
+    if (calls === 1) {
+      throw new Error("warm failure");
+    }
+    return BROWSE_RESULTS;
+  });
+
+  try {
+    assert.doesNotThrow(() => cache.warm());
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls, 1);
+    assert.equal(logged.length, 1);
+
+    const recovered = await cache.getSnapshot();
+    assert.equal(calls, 2);
+    assert.deepEqual(recovered, BROWSE_RESULTS);
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+test("GET /search renders Top 25 charts and posts search input to /play", async (t) => {
+  const baseUrl = await startSearchServer(t, {
+    getBrowseSnapshot: async () => BROWSE_RESULTS,
+  });
+
+  const response = await fetch(`${baseUrl}/search`);
+  const html = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(html, /<h1 class="sr-only">Top 25 charts<\/h1>/);
+  assert.match(html, /Top 25 songs/);
+  assert.match(html, /Top 25 albums/);
+  assert.match(html, /Top 25 artists/);
+  assert.match(html, /Midnight Waltz/);
+  assert.match(html, /Evening Sessions/);
+  assert.match(html, /Sample Trio/);
+  assert.match(html, /<form class="search-form" method="POST" action="\/play">/);
+  assert.match(html, /name="songName"/);
+  assert.match(html, /<form class="card-slot" method="POST" action="\/play">/);
+  assert.match(html, /href="\/album\//);
+  assert.match(html, /href="\/artist\/UC/);
+  assert.match(html, /href="\/style\/search-page\.css"/);
+});
+
+test("GET /search ignores query params and serves cached browse snapshot", async (t) => {
+  let browseCalls = 0;
+  const baseUrl = await startSearchServer(t, {
+    getBrowseSnapshot: async () => {
+      browseCalls += 1;
+      return BROWSE_RESULTS;
+    },
+  });
+
+  const response = await fetch(`${baseUrl}/search?q=anything`);
+  const html = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.equal(browseCalls, 1);
+  assert.match(html, /<h1 class="sr-only">Top 25 charts<\/h1>/);
+  assert.match(html, /Midnight Waltz/);
+  assert.equal(html.includes("anything"), false);
+});
+
+test("GET /search renders empty message when all three lists are empty", async (t) => {
+  const baseUrl = await startSearchServer(t, {
+    getBrowseSnapshot: async () => EMPTY_RESULTS,
+  });
+
+  const response = await fetch(`${baseUrl}/search`);
+  const html = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(html, /Catalog is temporarily empty/);
+});
+
+test("GET /search returns HTTP 502 with generic message when getBrowseSnapshot fails", async (t) => {
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  t.after(() => {
+    console.error = originalConsoleError;
+  });
+
+  const baseUrl = await startSearchServer(t, {
+    getBrowseSnapshot: async () => {
+      throw new Error("internal stderr secret-token");
+    },
+  });
+
+  const response = await fetch(`${baseUrl}/search`);
+  const html = await response.text();
+
+  assert.equal(response.status, 502);
+  assert.match(html, /Top charts are temporarily unavailable\./);
+  assert.equal(html.includes("secret-token"), false);
+  assert.equal(html.includes("internal stderr"), false);
+  assert.equal(html.includes("search.test.ts"), false);
+});
