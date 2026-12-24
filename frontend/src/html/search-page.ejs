@@ -40,13 +40,13 @@
         <section class="status-panel" role="alert" aria-labelledby="status-heading">
           <h1 id="status-heading"><%= state.message %></h1>
           <p>YouTube Music did not return results in time. Try reloading in a moment.</p>
-          <a class="retry-btn" href="/search">Try again</a>
+          <a class="retry-btn" href="/">Try again</a>
         </section>
       <% } else if (state.kind === "empty") { %>
         <section class="status-panel" aria-labelledby="status-heading">
           <h1 id="status-heading">Catalog is temporarily empty</h1>
           <p>Top charts are not available right now. Try reloading in a moment.</p>
-          <a class="retry-btn" href="/search">Try again</a>
+          <a class="retry-btn" href="/">Try again</a>
         </section>
       <% } else { %>
         <h1 class="sr-only">Top 25 charts</h1>
@@ -241,5 +241,12 @@
         <% } %>
       <% } %>
     </main>
+
+    <footer class="lyricalli-about" aria-label="About Lyricalli">
+      <p class="lyricalli-about-text">
+        Lyricalli is a Spotify-inspired game made by a bored student who wanted a typing game that was actually interactive. 
+        Grab your best sounding keyboard and pick a song above or search for one to type along to its lyrics!
+      </p>
+    </footer>
   </body>
 </html>

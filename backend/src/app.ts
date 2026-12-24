@@ -35,9 +35,12 @@ const urlencodedParser = bodyParser.urlencoded({ extended: false });
 app.use(express.static(frontendSrcDir));
 app.set("view engine", "ejs");
 
-app.get("/", (_: Request, res: Response) => {
-  res.render(path.join(htmlDir, "index"));
+const searchHandler = createSearchHandler({
+  getBrowseSnapshot: () => browseCache.getSnapshot(),
+  viewPath: path.join(htmlDir, "search-page"),
 });
+
+app.get("/", searchHandler);
 
 interface PlayRequestBody {
   songName?: string;
@@ -63,13 +66,7 @@ app.post(
   },
 );
 
-app.get(
-  "/search",
-  createSearchHandler({
-    getBrowseSnapshot: () => browseCache.getSnapshot(),
-    viewPath: path.join(htmlDir, "search-page"),
-  }),
-);
+app.get("/search", searchHandler);
 
 export { app };
 

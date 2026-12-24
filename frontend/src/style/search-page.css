@@ -18,7 +18,9 @@ body {
 
 .search-page {
   min-height: 100vh;
-  padding-bottom: 48px;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -35,6 +37,7 @@ body {
 }
 
 .search-main {
+  flex: 1;
   padding: 4px 0 24px;
   display: flex;
   flex-direction: column;
@@ -323,6 +326,19 @@ body {
   outline-offset: 3px;
 }
 
+.lyricalli-about {
+  padding: 48px 28px 80px;
+  background-color: #0a0a0a;
+}
+
+.lyricalli-about-text {
+  max-width: 720px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: #f0f0f0;
+}
+
 @media (max-width: 640px) {
   :root {
     --card-width: 148px;
@@ -352,6 +368,10 @@ body {
   .status-panel {
     margin: 16px;
     padding: 32px 20px;
+  }
+
+  .lyricalli-about {
+    padding: 32px 16px 72px;
   }
 }
 

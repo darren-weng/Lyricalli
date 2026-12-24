@@ -209,6 +209,15 @@ test("GET /search renders Top 25 charts and posts search input to /play", async 
   assert.match(html, /href="\/album\//);
   assert.match(html, /href="\/artist\/UC/);
   assert.match(html, /href="\/style\/search-page\.css"/);
+  assert.match(
+    html,
+    /<footer class="lyricalli-about" aria-label="About Lyricalli">/
+  );
+  assert.match(html, /class="lyricalli-about-text"/);
+  assert.match(
+    html,
+    /Placeholder description: Lyricalli is a mix of typing and music\./
+  );
 });
 
 test("GET /search ignores query params and serves cached browse snapshot", async (t) => {
@@ -239,6 +248,8 @@ test("GET /search renders empty message when all three lists are empty", async (
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(html, /Catalog is temporarily empty/);
+  assert.match(html, /<a class="retry-btn" href="\/">Try again<\/a>/);
+  assert.equal(html.includes('href="/search"'), false);
 });
 
 test("GET /search returns HTTP 502 with generic message when getBrowseSnapshot fails", async (t) => {
@@ -259,6 +270,8 @@ test("GET /search returns HTTP 502 with generic message when getBrowseSnapshot f
 
   assert.equal(response.status, 502);
   assert.match(html, /Top charts are temporarily unavailable\./);
+  assert.match(html, /<a class="retry-btn" href="\/">Try again<\/a>/);
+  assert.equal(html.includes('href="/search"'), false);
   assert.equal(html.includes("secret-token"), false);
   assert.equal(html.includes("internal stderr"), false);
   assert.equal(html.includes("search.test.ts"), false);
