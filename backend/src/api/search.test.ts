@@ -3,22 +3,42 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { parseSearchResults, upgradeThumbnailUrl } from "./search";
+import {
+  fetchAlbumPrimaryGenres,
+  isValidAppleId,
+  parseAppleBrowsePayloads,
+  upgradeThumbnailUrl,
+} from "./search";
 import { runYtMusicScript } from "./ytmusic-runner";
 
-test("upgradeThumbnailUrl rewrites square and portrait googleusercontent URLs", () => {
+test("isValidAppleId accepts numeric strings and rejects malformed IDs", () => {
+  assert.equal(isValidAppleId("1798556426"), true);
+  assert.equal(isValidAppleId("0"), true);
+  assert.equal(isValidAppleId("MPREb_123"), false);
+  assert.equal(isValidAppleId("UCArtist123"), false);
+  assert.equal(isValidAppleId("123/456"), false);
+  assert.equal(isValidAppleId("123\n"), false);
+  assert.equal(isValidAppleId(""), false);
+});
+
+test("upgradeThumbnailUrl rewrites Apple mzstatic artwork sizes for jpg and png", () => {
   assert.equal(
     upgradeThumbnailUrl(
-      "https://yt3.googleusercontent.com/abc123=w120-h120-l90-rj"
+      "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/aa/bb/cc/100x100bb.jpg"
     ),
-    "https://yt3.googleusercontent.com/abc123=w544-h544-l90-rj"
+    "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/aa/bb/cc/544x544bb.jpg"
   );
   assert.equal(
     upgradeThumbnailUrl(
-      "https://lh3.googleusercontent.com/xyz789=w540-h225-p-l90-rj",
-      { portrait: true }
+      "https://is5-ssl.mzstatic.com/image/thumb/Music/v4/dd/ee/100x99bb.jpg"
     ),
-    "https://lh3.googleusercontent.com/xyz789=w544-h544-p-l90-rj"
+    "https://is5-ssl.mzstatic.com/image/thumb/Music/v4/dd/ee/544x544bb.jpg"
+  );
+  assert.equal(
+    upgradeThumbnailUrl(
+      "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/11/22/200x200bb.png"
+    ),
+    "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/11/22/544x544bb.png"
   );
 });
 
@@ -26,116 +46,106 @@ test("upgradeThumbnailUrl leaves unsupported hosts, non-matching paths, and inva
   const ytImg = "https://i.ytimg.com/vi/abc123/hqdefault.jpg";
   assert.equal(upgradeThumbnailUrl(ytImg), ytImg);
 
-  const nonMatching = "https://yt3.googleusercontent.com/abc123";
-  assert.equal(upgradeThumbnailUrl(nonMatching), nonMatching);
+  const googleThumb =
+    "https://yt3.googleusercontent.com/abc123=w120-h120-l90-rj";
+  assert.equal(upgradeThumbnailUrl(googleThumb), googleThumb);
+
+  const nonMatchingPath =
+    "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/bb/source.jpg";
+  assert.equal(upgradeThumbnailUrl(nonMatchingPath), nonMatchingPath);
 
   assert.equal(upgradeThumbnailUrl("not a url"), "not a url");
   assert.equal(upgradeThumbnailUrl("   "), "");
 });
 
-test("parseSearchResults parses valid songs, albums, and artists and upgrades thumbnails", () => {
-  const raw = {
-    songs: [
-      {
-        videoId: "vid1",
-        title: "From The Start",
-        artist: "Laufey",
-        album: "Bewitched",
-        albumId: "MPREb_123",
-        thumbnailUrl: "https://yt3.googleusercontent.com/song=w120-h120-l90-rj",
-      },
-    ],
-    albums: [
-      {
-        browseId: "MPREb_123",
-        title: "Bewitched",
-        type: "Album",
-        artist: "Laufey",
-        year: "2023",
-        thumbnailUrl: "https://lh3.googleusercontent.com/alb=w226-h226-l90-rj",
-      },
-    ],
-    artists: [
-      {
-        browseId: "UCJtROTPxo3qnEzww8JyDxuA",
-        name: "Laufey",
-        thumbnailUrl:
-          "https://lh3.googleusercontent.com/art=w540-h225-p-l90-rj",
-      },
-    ],
+test("parseAppleBrowsePayloads parses songs, albums, and derives unique artists from full albums feed", () => {
+  const songsRaw = {
+    feed: {
+      results: [
+        {
+          id: "1781270323",
+          name: "luther",
+          artistName: "Kendrick Lamar & SZA",
+          url: "https://music.apple.com/us/album/luther/1781270319?i=1781270323",
+          artworkUrl100:
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/11/100x100bb.jpg",
+        },
+        {
+          id: "1781270999",
+          name: "Second Song",
+          artistName: "Artist Two",
+          url: "https://music.apple.com/us/song/no-album",
+          artworkUrl100: "",
+        },
+        {
+          id: "1781271000",
+          name: "Over Limit Song",
+          artistName: "Artist Three",
+          artworkUrl100: "",
+        },
+      ],
+    },
   };
 
-  assert.deepEqual(parseSearchResults(raw), {
-    songs: [
-      {
-        videoId: "vid1",
-        title: "From The Start",
-        artist: "Laufey",
-        album: "Bewitched",
-        albumId: "MPREb_123",
-        thumbnailUrl: "https://yt3.googleusercontent.com/song=w544-h544-l90-rj",
-        fallbackThumbnailUrl:
-          "https://yt3.googleusercontent.com/song=w120-h120-l90-rj",
-      },
-    ],
-    albums: [
-      {
-        browseId: "MPREb_123",
-        title: "Bewitched",
-        type: "Album",
-        artist: "Laufey",
-        year: "2023",
-        thumbnailUrl: "https://lh3.googleusercontent.com/alb=w544-h544-l90-rj",
-        fallbackThumbnailUrl:
-          "https://lh3.googleusercontent.com/alb=w226-h226-l90-rj",
-      },
-    ],
-    artists: [
-      {
-        browseId: "UCJtROTPxo3qnEzww8JyDxuA",
-        name: "Laufey",
-        thumbnailUrl:
-          "https://lh3.googleusercontent.com/art=w544-h544-p-l90-rj",
-        fallbackThumbnailUrl:
-          "https://lh3.googleusercontent.com/art=w540-h225-p-l90-rj",
-      },
-    ],
-  });
-});
-
-test("parseSearchResults defaults missing optional fields and drops malformed or non-UC cards", () => {
-  const raw = {
-    songs: [
-      {
-        videoId: "vid2",
-        title: "Trending Track",
-        artist: "Artist A",
-      },
-      { videoId: "", title: "No ID" },
-      { videoId: "vid3", title: "Bad Album Type", album: 42 },
-      null,
-    ],
-    albums: [
-      {
-        browseId: "MPREb_456",
-        title: "Mystery Release",
-        artist: "Artist B",
-      },
-      { title: "Missing Browse ID" },
-    ],
-    artists: [
-      { browseId: "MPREb_album_as_artist", name: "Wrong ID" },
-      { browseId: "UCvalid123", name: "Valid Artist", thumbnailUrl: null },
-      { browseId: "UCmissingName" },
-    ],
+  const albumsRaw = {
+    feed: {
+      results: [
+        {
+          id: "1001",
+          name: "Various Hits",
+          artistName: "Various Artists",
+          releaseDate: "2025-01-10",
+          artworkUrl100:
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/va/100x100bb.jpg",
+        },
+        {
+          id: "1002",
+          name: "Top Album",
+          artistName: "Laufey",
+          artistId: "1524801260",
+          releaseDate: "2025-08-22",
+          artworkUrl100:
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/l1/100x100bb.jpg",
+        },
+        {
+          id: "1003",
+          name: "Older Album",
+          artistName: "Laufey",
+          artistId: "1524801260",
+          releaseDate: "2023-09-08",
+          artworkUrl100:
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/l2/100x100bb.jpg",
+        },
+        {
+          id: "1004",
+          name: "Beyond Slice Album",
+          artistName: "Clairo",
+          artistId: "1306944019",
+          releaseDate: "2024-07-12",
+          artworkUrl100:
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/c1/100x99bb.png",
+        },
+      ],
+    },
   };
 
-  assert.deepEqual(parseSearchResults(raw), {
+  assert.deepEqual(parseAppleBrowsePayloads(songsRaw, albumsRaw, 2), {
     songs: [
       {
-        videoId: "vid2",
-        title: "Trending Track",
-        artist: "Artist A",
+        id: "1781270323",
+        title: "luther",
+        artist: "Kendrick Lamar & SZA",
+        album: "",
+        albumId: "1781270319",
+        thumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/11/544x544bb.jpg",
+        fallbackThumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/11/100x100bb.jpg",
+      },
+      {
+        id: "1781270999",
+        title: "Second Song",
+        artist: "Artist Two",
         album: "",
         albumId: "",
         thumbnailUrl: "",
@@ -144,10 +154,120 @@ test("parseSearchResults defaults missing optional fields and drops malformed or
     ],
     albums: [
       {
-        browseId: "MPREb_456",
-        title: "Mystery Release",
+        browseId: "1001",
+        title: "Various Hits",
         type: "Album",
-        artist: "Artist B",
+        artist: "Various Artists",
+        year: "2025",
+        thumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/va/544x544bb.jpg",
+        fallbackThumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/va/100x100bb.jpg",
+      },
+      {
+        browseId: "1002",
+        title: "Top Album",
+        type: "Album",
+        artist: "Laufey",
+        year: "2025",
+        thumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/l1/544x544bb.jpg",
+        fallbackThumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/l1/100x100bb.jpg",
+      },
+    ],
+    artists: [
+      {
+        browseId: "1524801260",
+        name: "Laufey",
+        thumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/l1/544x544bb.jpg",
+        fallbackThumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/l1/100x100bb.jpg",
+      },
+      {
+        browseId: "1306944019",
+        name: "Clairo",
+        thumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/c1/544x544bb.png",
+        fallbackThumbnailUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/c1/100x99bb.png",
+      },
+    ],
+  });
+});
+
+test("parseAppleBrowsePayloads drops malformed entries and defaults missing optional fields", () => {
+  const songsRaw = {
+    feed: {
+      results: [
+        { id: "not-numeric", name: "Bad ID" },
+        { id: 12345, name: "Number ID" },
+        { id: "2001", name: " " },
+        { id: "2002", name: "Good Song" },
+        { id: "2003", name: "Bad Artist", artistName: 42 },
+        null,
+      ],
+    },
+  };
+
+  const albumsRaw = {
+    feed: {
+      results: [
+        { id: "abc", name: "Bad Album ID", artistId: "300" },
+        { id: "3001", name: "No Artist Or Date" },
+        { id: "3002", name: "Bad ArtistId", artistName: "Ghost", artistId: "nope" },
+        { id: "3003", name: "Valid Without Artist Name", artistId: "900" },
+        { id: "3004", name: "Valid Artist", artistName: "Real Artist", artistId: "901" },
+      ],
+    },
+  };
+
+  assert.deepEqual(parseAppleBrowsePayloads(songsRaw, albumsRaw, 10), {
+    songs: [
+      {
+        id: "2002",
+        title: "Good Song",
+        artist: "",
+        album: "",
+        albumId: "",
+        thumbnailUrl: "",
+        fallbackThumbnailUrl: "",
+      },
+    ],
+    albums: [
+      {
+        browseId: "3001",
+        title: "No Artist Or Date",
+        type: "Album",
+        artist: "",
+        year: "",
+        thumbnailUrl: "",
+        fallbackThumbnailUrl: "",
+      },
+      {
+        browseId: "3002",
+        title: "Bad ArtistId",
+        type: "Album",
+        artist: "Ghost",
+        year: "",
+        thumbnailUrl: "",
+        fallbackThumbnailUrl: "",
+      },
+      {
+        browseId: "3003",
+        title: "Valid Without Artist Name",
+        type: "Album",
+        artist: "",
+        year: "",
+        thumbnailUrl: "",
+        fallbackThumbnailUrl: "",
+      },
+      {
+        browseId: "3004",
+        title: "Valid Artist",
+        type: "Album",
+        artist: "Real Artist",
         year: "",
         thumbnailUrl: "",
         fallbackThumbnailUrl: "",
@@ -155,8 +275,8 @@ test("parseSearchResults defaults missing optional fields and drops malformed or
     ],
     artists: [
       {
-        browseId: "UCvalid123",
-        name: "Valid Artist",
+        browseId: "901",
+        name: "Real Artist",
         thumbnailUrl: "",
         fallbackThumbnailUrl: "",
       },
@@ -164,53 +284,24 @@ test("parseSearchResults defaults missing optional fields and drops malformed or
   });
 });
 
-test("parseSearchResults throws on non-object or missing array fields", () => {
-  assert.throws(() => parseSearchResults(null), /unexpected search payload/);
-  assert.throws(() => parseSearchResults("bad"), /unexpected search payload/);
-  assert.throws(() => parseSearchResults([]), /unexpected search payload/);
+test("parseAppleBrowsePayloads throws on invalid songs or albums payloads", () => {
+  const valid = { feed: { results: [] } };
   assert.throws(
-    () => parseSearchResults({ songs: [], albums: [] }),
-    /unexpected search payload/
+    () => parseAppleBrowsePayloads(null, valid, 5),
+    /unexpected browse payload/
   );
   assert.throws(
-    () => parseSearchResults({ songs: "nope", albums: [], artists: [] }),
-    /unexpected search payload/
+    () => parseAppleBrowsePayloads({ feed: {} }, valid, 5),
+    /unexpected browse payload/
   );
-});
-
-test("parseSearchResults preserves 25+ items without truncating", () => {
-  const count = 30;
-  const raw = {
-    songs: Array.from({ length: count }, (_, i) => ({
-      videoId: `vid-${i}`,
-      title: `Song ${i}`,
-      artist: `Artist ${i}`,
-      album: `Album ${i}`,
-      albumId: `MPREb_${i}`,
-      thumbnailUrl: "",
-    })),
-    albums: Array.from({ length: count }, (_, i) => ({
-      browseId: `MPREb_${i}`,
-      title: `Album ${i}`,
-      type: "Album",
-      artist: `Artist ${i}`,
-      year: "2025",
-      thumbnailUrl: "",
-    })),
-    artists: Array.from({ length: count }, (_, i) => ({
-      browseId: `UCArtist${String(i).padStart(4, "0")}`,
-      name: `Artist ${i}`,
-      thumbnailUrl: "",
-    })),
-  };
-
-  const parsed = parseSearchResults(raw);
-  assert.equal(parsed.songs.length, count);
-  assert.equal(parsed.albums.length, count);
-  assert.equal(parsed.artists.length, count);
-  assert.equal(parsed.songs[29]?.videoId, "vid-29");
-  assert.equal(parsed.albums[29]?.browseId, "MPREb_29");
-  assert.equal(parsed.artists[29]?.browseId, "UCArtist0029");
+  assert.throws(
+    () => parseAppleBrowsePayloads(valid, { feed: { results: "bad" } }, 5),
+    /unexpected browse payload/
+  );
+  assert.throws(
+    () => parseAppleBrowsePayloads(valid, [], 5),
+    /unexpected browse payload/
+  );
 });
 
 test("runYtMusicScript rejects on non-zero exit and timeout and preserves UTF-8 stdout", async () => {
@@ -248,4 +339,74 @@ test("runYtMusicScript rejects on non-zero exit and timeout and preserves UTF-8 
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test("fetchAlbumPrimaryGenres returns an empty map without fetching for empty or invalid IDs", async () => {
+  let called = false;
+  const fetchImpl: typeof fetch = async () => {
+    called = true;
+    return new Response(JSON.stringify({ results: [] }), { status: 200 });
+  };
+
+  assert.deepEqual(await fetchAlbumPrimaryGenres([], { fetchImpl }), new Map());
+  assert.deepEqual(
+    await fetchAlbumPrimaryGenres(["bad-id", ""], { fetchImpl }),
+    new Map()
+  );
+  assert.equal(called, false);
+});
+
+test("fetchAlbumPrimaryGenres deduplicates IDs and maps numeric and string collectionIds", async () => {
+  const urls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    urls.push(typeof input === "string" ? input : input.toString());
+    return new Response(
+      JSON.stringify({
+        results: [
+          { collectionId: 1001, primaryGenreName: " Pop " },
+          { collectionId: "1002", primaryGenreName: "Jazz" },
+          { collectionId: -5, primaryGenreName: "Ignored" },
+          { collectionId: "1003", primaryGenreName: "   " },
+          { collectionId: "not-a-number", primaryGenreName: "Rock" },
+          null,
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+
+  const genres = await fetchAlbumPrimaryGenres(
+    ["1001", " 1002 ", "1001", "invalid"],
+    { fetchImpl }
+  );
+
+  assert.deepEqual(urls, [
+    "https://itunes.apple.com/lookup?id=1001,1002&country=us",
+  ]);
+  assert.deepEqual(
+    genres,
+    new Map([
+      ["1001", "Pop"],
+      ["1002", "Jazz"],
+    ])
+  );
+});
+
+test("fetchAlbumPrimaryGenres fails open on non-OK HTTP responses and malformed payloads", async () => {
+  const nonOkFetch: typeof fetch = async () =>
+    new Response("unavailable", { status: 502 });
+  assert.deepEqual(
+    await fetchAlbumPrimaryGenres(["1001"], { fetchImpl: nonOkFetch }),
+    new Map()
+  );
+
+  const badJsonFetch: typeof fetch = async () =>
+    new Response(JSON.stringify({ unexpected: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  assert.deepEqual(
+    await fetchAlbumPrimaryGenres(["1001"], { fetchImpl: badJsonFetch }),
+    new Map()
+  );
 });

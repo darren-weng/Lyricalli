@@ -39,6 +39,20 @@ export interface SongData {
   instrumental?: boolean;
 }
 
+export interface LrclibSearchResult {
+  trackName: string;
+  artistName: string;
+  instrumental: boolean;
+  hasLyrics: boolean;
+}
+
+export class LrclibRateLimitError extends Error {
+  constructor(message = "LRCLIB rate limit exceeded (HTTP 429)") {
+    super(message);
+    this.name = "LrclibRateLimitError";
+  }
+}
+
 interface LrclibPayload {
   trackName?: string;
   artistName?: string;
@@ -133,7 +147,7 @@ function parsePlainLyrics(plainLyrics: string): UnsyncedLyricLine[] {
     .map((text) => ({ time: null, text }));
 }
 
-function buildFetchOptions(): RequestInit {
+export function buildFetchOptions(): RequestInit {
   const headers: Record<string, string> = {
     "User-Agent": "Lyrically 0.0.0 (https://github.com/darren-weng/Lyrically)",
   };
@@ -149,7 +163,67 @@ function buildFetchOptions(): RequestInit {
 }
 
 const rootUrl = "https://lrclib.net/api/";
+const DEFAULT_SEARCH_TIMEOUT_MS = 8_000;
 let kuroshiroInit = false;
+
+function parseLrclibSearchResult(raw: unknown): LrclibSearchResult | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const trackName = typeof raw.trackName === "string" ? raw.trackName.trim() : "";
+  const artistName = typeof raw.artistName === "string" ? raw.artistName.trim() : "";
+  const instrumental = raw.instrumental === true;
+  const syncedLyrics =
+    typeof raw.syncedLyrics === "string" ? raw.syncedLyrics.trim() : "";
+  const plainLyrics =
+    typeof raw.plainLyrics === "string" ? raw.plainLyrics.trim() : "";
+  return {
+    trackName,
+    artistName,
+    instrumental,
+    hasLyrics: syncedLyrics !== "" || plainLyrics !== "",
+  };
+}
+
+export async function searchLrclib(
+  params: { trackName: string; artistName: string } | { q: string },
+  options?: { timeoutMs?: number; fetchImpl?: typeof fetch }
+): Promise<LrclibSearchResult[]> {
+  const query =
+    "q" in params
+      ? `q=${encodeURIComponent(params.q)}`
+      : `track_name=${encodeURIComponent(params.trackName)}&artist_name=${encodeURIComponent(params.artistName)}`;
+  const url = `${rootUrl}search?${query}`;
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
+
+  const response = await fetchImpl(url, {
+    ...buildFetchOptions(),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) {
+    if (response.status === 429) {
+      throw new LrclibRateLimitError();
+    }
+    throw new Error(
+      `LRCLIB search failed with HTTP ${response.status} ${response.statusText}`
+    );
+  }
+
+  const rawJson: unknown = await response.json();
+  if (!Array.isArray(rawJson)) {
+    throw new Error("LRCLIB search returned an unexpected non-array response");
+  }
+
+  const results: LrclibSearchResult[] = [];
+  for (const entry of rawJson) {
+    const parsed = parseLrclibSearchResult(entry);
+    if (parsed !== null) {
+      results.push(parsed);
+    }
+  }
+  return results;
+}
 
 export async function getMusicData(track: string): Promise<MusicData> {
   const stdout = await runYtMusicScript(["song", track], { timeoutMs: 10_000 });

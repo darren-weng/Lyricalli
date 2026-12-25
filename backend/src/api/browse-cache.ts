@@ -1,26 +1,36 @@
 import type { SearchResults } from "./search";
 
+export interface BrowseCacheOptions {
+  ttlMs?: number;
+  now?: () => number;
+}
+
 export interface BrowseCache {
   warm(): void;
   getSnapshot(): Promise<SearchResults>;
 }
 
+const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000;
+
 export function createBrowseCache(
-  loadBrowse: () => Promise<SearchResults>
+  loadBrowse: () => Promise<SearchResults>,
+  options: BrowseCacheOptions = {}
 ): BrowseCache {
-  let snapshot: SearchResults | null = null;
+  const ttlMs = Math.max(0, options.ttlMs ?? DEFAULT_TTL_MS);
+  const now = options.now ?? Date.now;
+  let entry: { results: SearchResults; expiresAt: number } | null = null;
   let inFlight: Promise<SearchResults> | null = null;
 
   function loadOnce(): Promise<SearchResults> {
-    if (snapshot !== null) {
-      return Promise.resolve(snapshot);
+    if (entry !== null && now() < entry.expiresAt) {
+      return Promise.resolve(entry.results);
     }
     if (inFlight !== null) {
       return inFlight;
     }
     inFlight = loadBrowse().then(
       (results) => {
-        snapshot = results;
+        entry = { results, expiresAt: now() + ttlMs };
         inFlight = null;
         return results;
       },

@@ -19,13 +19,15 @@ const ALBUM_VIEW_PATH = path.resolve(
 );
 
 const SAMPLE_EP: AlbumDetail = {
-  browseId: "MPREb_sample1",
+  browseId: "6842594048",
   title: "Typical of Me",
   type: "EP",
   artist: "Laufey",
   year: "2021",
-  thumbnailUrl: "https://lh3.googleusercontent.com/ep=w544-h544-l90-rj",
-  fallbackThumbnailUrl: "https://lh3.googleusercontent.com/ep=w226-h226-l90-rj",
+  thumbnailUrl:
+    "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ep/544x544bb.jpg",
+  fallbackThumbnailUrl:
+    "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ep/100x100bb.jpg",
   tracks: [
     {
       trackNumber: 1,
@@ -102,12 +104,12 @@ async function startAlbumServer(
 test("GET /album/:browseId renders EP metadata, explicit badge, playable forms, and unavailable row", async (t) => {
   const baseUrl = await startAlbumServer(t, {
     getAlbum: async (browseId) => {
-      assert.equal(browseId, "MPREb_sample1");
+      assert.equal(browseId, "6842594048");
       return SAMPLE_EP;
     },
   });
 
-  const response = await fetch(`${baseUrl}/album/MPREb_sample1`);
+  const response = await fetch(`${baseUrl}/album/6842594048`);
   const html = await response.text();
 
   assert.equal(response.status, 200);
@@ -144,7 +146,7 @@ test("GET /album/:browseId renders EP metadata, explicit badge, playable forms, 
 
 test("GET /album/:browseId renders Single singular count, omits missing metadata bullets, and escapes XSS", async (t) => {
   const album: AlbumDetail = {
-    browseId: "MPREb_single1",
+    browseId: "1650319526",
     title: '<script>alert("title")</script>',
     type: "Single",
     artist: "",
@@ -170,7 +172,7 @@ test("GET /album/:browseId renders Single singular count, omits missing metadata
     getAlbum: async () => album,
   });
 
-  const response = await fetch(`${baseUrl}/album/MPREb_single1`);
+  const response = await fetch(`${baseUrl}/album/1650319526`);
   const html = await response.text();
 
   assert.equal(response.status, 200);
@@ -225,7 +227,7 @@ test("GET /album/:browseId returns HTTP 502 with generic message when getAlbum f
     },
   });
 
-  const response = await fetch(`${baseUrl}/album/MPREb_sample1`);
+  const response = await fetch(`${baseUrl}/album/6842594048`);
   const html = await response.text();
 
   assert.equal(response.status, 502);

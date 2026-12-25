@@ -1,10 +1,10 @@
 import {
   isRecord,
+  isValidAppleId,
   readOptionalString,
   readRequiredString,
   upgradeThumbnailUrl,
 } from "./search";
-import { runYtMusicScript } from "./ytmusic-runner";
 
 export interface AlbumTrack {
   trackNumber: number;
@@ -26,12 +26,11 @@ export interface AlbumDetail {
   tracks: AlbumTrack[];
 }
 
-const ALBUM_BROWSE_ID_RE = /^MPRE[A-Za-z0-9_-]+$/;
 const YEAR_RE = /\b(\d{4})\b/;
-const ALBUM_TIMEOUT_MS = 30_000;
+const ALBUM_TIMEOUT_MS = 15_000;
 
 export function isValidAlbumBrowseId(value: string): boolean {
-  return ALBUM_BROWSE_ID_RE.test(value);
+  return isValidAppleId(value);
 }
 
 function normalizeYear(raw: string): string | null {
@@ -39,92 +38,116 @@ function normalizeYear(raw: string): string | null {
   return match?.[1] ?? null;
 }
 
-function parseAlbumTrack(
-  raw: unknown,
-  position: number,
-  albumArtist: string
-): AlbumTrack | null {
-  if (!isRecord(raw)) return null;
-  const title = readRequiredString(raw, "title");
-  if (!title) return null;
+function readNumericId(value: unknown): string | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    return String(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return isValidAppleId(trimmed) ? trimmed : null;
+  }
+  return null;
+}
 
-  const rawTrackNumber = raw.trackNumber;
-  const trackNumber =
-    typeof rawTrackNumber === "number" &&
-    Number.isInteger(rawTrackNumber) &&
-    rawTrackNumber > 0
-      ? rawTrackNumber
-      : position;
+function readPositiveInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : null;
+}
 
-  const rawArtist = readOptionalString(raw, "artist");
-  const artist = rawArtist.ok && rawArtist.value ? rawArtist.value : albumArtist;
-
-  const isExplicit = raw.isExplicit === true;
-
-  const rawDuration = raw.duration;
-  const duration =
-    typeof rawDuration === "string" && rawDuration.trim() !== ""
-      ? rawDuration.trim()
-      : null;
-
-  const rawVideoId = raw.videoId;
-  const videoId = typeof rawVideoId === "string" ? rawVideoId.trim() : "";
-  const isAvailable = raw.isAvailable !== false;
-
-  const playQuery: AlbumTrack["playQuery"] =
-    isAvailable && videoId !== ""
-      ? { kind: "playable", songName: `${title} ${artist}`.trim() }
-      : { kind: "unavailable" };
-
-  return {
-    trackNumber,
-    title,
-    artist,
-    isExplicit,
-    duration,
-    playQuery,
-  };
+function formatDurationMs(value: unknown): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  const totalSeconds = Math.round(value / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 export function parseAlbumDetail(raw: unknown): AlbumDetail {
-  if (!isRecord(raw) || !Array.isArray(raw.tracks)) {
-    throw new Error("ytmusic.py returned an unexpected album payload");
+  if (!isRecord(raw) || !Array.isArray(raw.results)) {
+    throw new Error("Apple Music returned an unexpected album payload");
   }
 
-  const browseId = readRequiredString(raw, "browseId");
-  const title = readRequiredString(raw, "title");
-  const type = readOptionalString(raw, "type");
-  const artist = readOptionalString(raw, "artist");
-  const year = readOptionalString(raw, "year");
-  const thumbnail = readOptionalString(raw, "thumbnailUrl");
+  let collection: Omit<AlbumDetail, "type" | "tracks"> | null = null;
+  const trackCandidates: {
+    record: Record<string, unknown>;
+    discNumber: number;
+    trackSort: number;
+    rawTrackNumber: number | null;
+    title: string;
+  }[] = [];
 
-  if (
-    !browseId ||
-    !isValidAlbumBrowseId(browseId) ||
-    !title ||
-    !type.ok ||
-    !artist.ok ||
-    !year.ok ||
-    !thumbnail.ok
-  ) {
-    throw new Error("ytmusic.py returned an unexpected album payload");
+  for (let i = 0; i < raw.results.length; i += 1) {
+    const item = raw.results[i];
+    if (!isRecord(item)) continue;
+
+    if (collection === null && item.wrapperType === "collection") {
+      const browseId = readNumericId(item.collectionId);
+      const title = readRequiredString(item, "collectionName");
+      if (browseId && title) {
+        const artist = readOptionalString(item, "artistName");
+        const releaseDate = readOptionalString(item, "releaseDate");
+        const artwork = readOptionalString(item, "artworkUrl100");
+        const rawThumb = artwork.ok ? artwork.value : "";
+        collection = {
+          browseId,
+          title,
+          artist: artist.ok ? artist.value : "",
+          year: releaseDate.ok ? normalizeYear(releaseDate.value) : null,
+          thumbnailUrl: upgradeThumbnailUrl(rawThumb),
+          fallbackThumbnailUrl: rawThumb,
+        };
+      }
+      continue;
+    }
+
+    if (item.wrapperType === "track") {
+      const title = readRequiredString(item, "trackName");
+      if (!title) continue;
+      const rawTrackNumber = readPositiveInt(item.trackNumber);
+      trackCandidates.push({
+        record: item,
+        discNumber: readPositiveInt(item.discNumber) ?? 1,
+        trackSort: rawTrackNumber ?? i,
+        rawTrackNumber,
+        title,
+      });
+    }
   }
 
-  const albumArtist = artist.value;
-  const tracks: AlbumTrack[] = [];
-  for (const item of raw.tracks) {
-    const track = parseAlbumTrack(item, tracks.length + 1, albumArtist);
-    if (track !== null) tracks.push(track);
+  if (collection === null) {
+    throw new Error("Apple Music returned an unexpected album payload");
   }
+
+  trackCandidates.sort(
+    (a, b) => a.discNumber - b.discNumber || a.trackSort - b.trackSort
+  );
+
+  const albumArtist = collection.artist;
+  const tracks: AlbumTrack[] = trackCandidates.map((candidate, index) => {
+    const rawArtist = readOptionalString(candidate.record, "artistName");
+    const artist =
+      rawArtist.ok && rawArtist.value ? rawArtist.value : albumArtist;
+    const playQuery: AlbumTrack["playQuery"] =
+      candidate.record.isStreamable !== false
+        ? { kind: "playable", songName: `${candidate.title} ${artist}`.trim() }
+        : { kind: "unavailable" };
+
+    return {
+      trackNumber: candidate.rawTrackNumber ?? index + 1,
+      title: candidate.title,
+      artist,
+      isExplicit: candidate.record.trackExplicitness === "explicit",
+      duration: formatDurationMs(candidate.record.trackTimeMillis),
+      playQuery,
+    };
+  });
 
   return {
-    browseId,
-    title,
-    type: type.value || "Album",
-    artist: albumArtist,
-    year: normalizeYear(year.value),
-    thumbnailUrl: upgradeThumbnailUrl(thumbnail.value),
-    fallbackThumbnailUrl: thumbnail.value,
+    ...collection,
+    type: "Album",
     tracks,
   };
 }
@@ -133,9 +156,15 @@ export async function getAlbum(browseId: string): Promise<AlbumDetail> {
   if (!isValidAlbumBrowseId(browseId)) {
     throw new Error(`Invalid album browseId: ${browseId}`);
   }
-  const stdout = await runYtMusicScript(["album", browseId], {
-    timeoutMs: ALBUM_TIMEOUT_MS,
+  const url = `https://itunes.apple.com/lookup?id=${encodeURIComponent(browseId)}&entity=song&country=us`;
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(ALBUM_TIMEOUT_MS),
   });
-  const parsed: unknown = JSON.parse(stdout);
+  if (!response.ok) {
+    throw new Error(
+      `Apple Music album request failed with HTTP ${response.status}`
+    );
+  }
+  const parsed: unknown = await response.json();
   return parseAlbumDetail(parsed);
 }

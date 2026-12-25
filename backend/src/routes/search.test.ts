@@ -17,35 +17,38 @@ const EMPTY_RESULTS: SearchResults = {
 const BROWSE_RESULTS: SearchResults = {
   songs: [
     {
-      videoId: "browse-vid-1",
+      id: "1781270323",
       title: "Midnight Waltz",
       artist: "Sample Trio",
       album: "Evening Sessions",
-      albumId: "MPREb_browse1",
-      thumbnailUrl: "https://yt3.googleusercontent.com/b1=w544-h544-l90-rj",
+      albumId: "1781270319",
+      thumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/b1/544x544bb.jpg",
       fallbackThumbnailUrl:
-        "https://yt3.googleusercontent.com/b1=w120-h120-l90-rj",
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/b1/100x100bb.jpg",
     },
   ],
   albums: [
     {
-      browseId: "MPREb_browse1",
+      browseId: "1781270319",
       title: "Evening Sessions",
       type: "Album",
       artist: "Sample Trio",
       year: "2024",
-      thumbnailUrl: "https://yt3.googleusercontent.com/ba1=w544-h544-l90-rj",
+      thumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ba1/544x544bb.jpg",
       fallbackThumbnailUrl:
-        "https://yt3.googleusercontent.com/ba1=w120-h120-l90-rj",
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ba1/100x100bb.jpg",
     },
   ],
   artists: [
     {
-      browseId: "UCBrowseArtist0000000001",
+      browseId: "1524801260",
       name: "Sample Trio",
-      thumbnailUrl: "https://yt3.googleusercontent.com/bar1=w544-h544-p-l90-rj",
+      thumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/bar1/544x544bb.jpg",
       fallbackThumbnailUrl:
-        "https://yt3.googleusercontent.com/bar1=w120-h120-p-l90-rj",
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/bar1/100x100bb.jpg",
     },
   ],
 };
@@ -157,6 +160,50 @@ test("createBrowseCache clears failed inFlight promise so the next call retries"
   assert.deepEqual(recovered, BROWSE_RESULTS);
 });
 
+test("createBrowseCache reuses cached results before TTL expiry and refreshes after expiry", async () => {
+  let currentTime = 1_000;
+  let calls = 0;
+  const cache = createBrowseCache(
+    async () => {
+      calls += 1;
+      if (calls === 1) return BROWSE_RESULTS;
+      return EMPTY_RESULTS;
+    },
+    { ttlMs: 5_000, now: () => currentTime }
+  );
+
+  assert.deepEqual(await cache.getSnapshot(), BROWSE_RESULTS);
+  assert.equal(calls, 1);
+
+  currentTime = 5_999;
+  assert.deepEqual(await cache.getSnapshot(), BROWSE_RESULTS);
+  assert.equal(calls, 1);
+
+  currentTime = 6_000;
+  assert.deepEqual(await cache.getSnapshot(), EMPTY_RESULTS);
+  assert.equal(calls, 2);
+});
+
+test("createBrowseCache retries after a failed TTL refresh", async () => {
+  let currentTime = 0;
+  let calls = 0;
+  const cache = createBrowseCache(
+    async () => {
+      calls += 1;
+      if (calls === 1) return BROWSE_RESULTS;
+      if (calls === 2) throw new Error("refresh failed");
+      return EMPTY_RESULTS;
+    },
+    { ttlMs: 1_000, now: () => currentTime }
+  );
+
+  assert.deepEqual(await cache.getSnapshot(), BROWSE_RESULTS);
+  currentTime = 1_000;
+  await assert.rejects(cache.getSnapshot(), /refresh failed/);
+  assert.deepEqual(await cache.getSnapshot(), EMPTY_RESULTS);
+  assert.equal(calls, 3);
+});
+
 test("createBrowseCache warm swallows loader errors without crashing", async () => {
   const originalConsoleError = console.error;
   const logged: unknown[][] = [];
@@ -187,7 +234,7 @@ test("createBrowseCache warm swallows loader errors without crashing", async () 
   }
 });
 
-test("GET /search renders Top 25 charts and posts search input to /play", async (t) => {
+test("GET /search renders Top charts and posts search input to /play", async (t) => {
   const baseUrl = await startSearchServer(t, {
     getBrowseSnapshot: async () => BROWSE_RESULTS,
   });
@@ -196,10 +243,10 @@ test("GET /search renders Top 25 charts and posts search input to /play", async 
   const html = await response.text();
 
   assert.equal(response.status, 200);
-  assert.match(html, /<h1 class="sr-only">Top 25 charts<\/h1>/);
-  assert.match(html, /Top 25 songs/);
-  assert.match(html, /Top 25 albums/);
-  assert.match(html, /Top 25 artists/);
+  assert.match(html, /<h1 class="sr-only">Top charts<\/h1>/);
+  assert.match(html, /Top songs/);
+  assert.match(html, /Top albums/);
+  assert.match(html, /Top artists/);
   assert.match(html, /Midnight Waltz/);
   assert.match(html, /Evening Sessions/);
   assert.match(html, /Sample Trio/);
@@ -207,7 +254,7 @@ test("GET /search renders Top 25 charts and posts search input to /play", async 
   assert.match(html, /name="songName"/);
   assert.match(html, /<form class="card-slot" method="POST" action="\/play">/);
   assert.match(html, /href="\/album\//);
-  assert.match(html, /href="\/artist\/UC/);
+  assert.match(html, /href="\/artist\/\d+"/);
   assert.match(html, /href="\/style\/search-page\.css"/);
   assert.match(
     html,
@@ -234,7 +281,7 @@ test("GET /search ignores query params and serves cached browse snapshot", async
 
   assert.equal(response.status, 200);
   assert.equal(browseCalls, 1);
-  assert.match(html, /<h1 class="sr-only">Top 25 charts<\/h1>/);
+  assert.match(html, /<h1 class="sr-only">Top charts<\/h1>/);
   assert.match(html, /Midnight Waltz/);
   assert.equal(html.includes("anything"), false);
 });

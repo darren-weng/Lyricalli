@@ -39,7 +39,7 @@
       <% if (state.kind === "error") { %>
         <section class="status-panel" role="alert" aria-labelledby="status-heading">
           <h1 id="status-heading"><%= state.message %></h1>
-          <p>YouTube Music did not return results in time. Try reloading in a moment.</p>
+          <p>Apple Music did not return results in time. Try reloading in a moment.</p>
           <a class="retry-btn" href="/">Try again</a>
         </section>
       <% } else if (state.kind === "empty") { %>
@@ -49,19 +49,19 @@
           <a class="retry-btn" href="/">Try again</a>
         </section>
       <% } else { %>
-        <h1 class="sr-only">Top 25 charts</h1>
+        <h1 class="sr-only">Top charts</h1>
 
         <% if (state.results.songs.length > 0) { %>
           <section class="shelf-section" aria-labelledby="songs-heading">
             <div class="shelf-header">
-              <h2 id="songs-heading" class="shelf-title">Top 25 songs</h2>
+              <h2 id="songs-heading" class="shelf-title">Top songs</h2>
               <div class="shelf-controls">
                 <button
                   type="button"
                   class="scroll-arrow"
                   data-dir="-1"
                   data-target="songs-track"
-                  aria-label="Scroll Top 25 songs left"
+                  aria-label="Scroll Top songs left"
                   disabled
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -73,7 +73,7 @@
                   class="scroll-arrow"
                   data-dir="1"
                   data-target="songs-track"
-                  aria-label="Scroll Top 25 songs right"
+                  aria-label="Scroll Top songs right"
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="9 18 15 12 9 6"></polyline>
@@ -125,14 +125,14 @@
         <% if (state.results.albums.length > 0) { %>
           <section class="shelf-section" aria-labelledby="albums-heading">
             <div class="shelf-header">
-              <h2 id="albums-heading" class="shelf-title">Top 25 albums</h2>
+              <h2 id="albums-heading" class="shelf-title">Top albums</h2>
               <div class="shelf-controls">
                 <button
                   type="button"
                   class="scroll-arrow"
                   data-dir="-1"
                   data-target="albums-track"
-                  aria-label="Scroll Top 25 albums left"
+                  aria-label="Scroll Top albums left"
                   disabled
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -144,7 +144,7 @@
                   class="scroll-arrow"
                   data-dir="1"
                   data-target="albums-track"
-                  aria-label="Scroll Top 25 albums right"
+                  aria-label="Scroll Top albums right"
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="9 18 15 12 9 6"></polyline>
@@ -184,14 +184,14 @@
         <% if (state.results.artists.length > 0) { %>
           <section class="shelf-section" aria-labelledby="artists-heading">
             <div class="shelf-header">
-              <h2 id="artists-heading" class="shelf-title">Top 25 artists</h2>
+              <h2 id="artists-heading" class="shelf-title">Top artists</h2>
               <div class="shelf-controls">
                 <button
                   type="button"
                   class="scroll-arrow"
                   data-dir="-1"
                   data-target="artists-track"
-                  aria-label="Scroll Top 25 artists left"
+                  aria-label="Scroll Top artists left"
                   disabled
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -203,7 +203,7 @@
                   class="scroll-arrow"
                   data-dir="1"
                   data-target="artists-track"
-                  aria-label="Scroll Top 25 artists right"
+                  aria-label="Scroll Top artists right"
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="9 18 15 12 9 6"></polyline>

@@ -7,80 +7,83 @@ import {
 } from "./album";
 import { runYtMusicScript } from "./ytmusic-runner";
 
-test("isValidAlbumBrowseId accepts MPRE IDs and rejects malformed values", () => {
-  assert.equal(isValidAlbumBrowseId("MPREb_abc123-XYZ_9"), true);
-  assert.equal(isValidAlbumBrowseId("MPRE"), false);
+test("isValidAlbumBrowseId accepts numeric Apple IDs and rejects malformed values", () => {
+  assert.equal(isValidAlbumBrowseId("1650319526"), true);
+  assert.equal(isValidAlbumBrowseId("0"), true);
+  assert.equal(isValidAlbumBrowseId("MPREb_abc123-XYZ_9"), false);
   assert.equal(isValidAlbumBrowseId("UCArtist123"), false);
-  assert.equal(isValidAlbumBrowseId("MPREb_abc/../../etc"), false);
-  assert.equal(isValidAlbumBrowseId("MPREb_abc\n"), false);
+  assert.equal(isValidAlbumBrowseId("1650319/../../etc"), false);
+  assert.equal(isValidAlbumBrowseId("1650319\n"), false);
   assert.equal(isValidAlbumBrowseId(""), false);
 });
 
-test("parseAlbumDetail parses full album, upgrades cover art, and normalizes tracks", () => {
+test("parseAlbumDetail parses iTunes lookup fixture, sorts multi-disc tracks, and upgrades cover art", () => {
   const raw = {
-    browseId: "MPREb_12345",
-    title: "A Matter of Time",
-    type: "EP",
-    artist: "Laufey",
-    year: "2026-04-12",
-    thumbnailUrl: "https://lh3.googleusercontent.com/cover=w226-h226-l90-rj",
-    tracks: [
+    resultCount: 5,
+    results: [
       {
+        wrapperType: "collection",
+        collectionId: 1650319526,
+        collectionName: "A Matter of Time",
+        artistName: "Laufey",
+        releaseDate: "2026-04-12T07:00:00Z",
+        artworkUrl100:
+          "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/100x100bb.jpg",
+      },
+      {
+        wrapperType: "track",
+        discNumber: 2,
         trackNumber: 1,
-        title: "Clockwork",
-        artist: "Laufey",
-        isExplicit: true,
-        duration: " 2:30 ",
-        videoId: "vid1",
-        isAvailable: true,
+        trackName: "Bonus Disc Track",
+        artistName: "",
+        trackExplicitness: "notExplicit",
+        trackTimeMillis: 184400,
+        isStreamable: false,
       },
       {
-        trackNumber: null,
-        title: "Silver Lining",
-        artist: "",
-        isExplicit: false,
-        duration: "   ",
-        videoId: "vid2",
-        isAvailable: true,
+        wrapperType: "track",
+        discNumber: 1,
+        trackNumber: 2,
+        trackName: "Silver Lining",
+        trackExplicitness: "cleaned",
+        trackTimeMillis: 0,
+        isStreamable: true,
       },
       {
-        trackNumber: 0,
-        title: "Locked Bonus",
-        artist: "Laufey",
-        isExplicit: false,
-        duration: "3:04",
-        videoId: "vid3",
-        isAvailable: false,
+        wrapperType: "track",
+        discNumber: 1,
+        trackNumber: 1,
+        trackName: "Clockwork",
+        artistName: "Laufey & Guest",
+        trackExplicitness: "explicit",
+        trackTimeMillis: 149600,
       },
       {
-        trackNumber: 4,
-        title: "No Video",
-        artist: "Laufey",
-        isExplicit: false,
-        duration: null,
-        videoId: "",
-        isAvailable: true,
+        wrapperType: "track",
+        trackName: "   ",
       },
+      null,
     ],
   };
 
   assert.deepEqual(parseAlbumDetail(raw), {
-    browseId: "MPREb_12345",
+    browseId: "1650319526",
     title: "A Matter of Time",
-    type: "EP",
+    type: "Album",
     artist: "Laufey",
     year: "2026",
-    thumbnailUrl: "https://lh3.googleusercontent.com/cover=w544-h544-l90-rj",
+    thumbnailUrl:
+      "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/544x544bb.jpg",
     fallbackThumbnailUrl:
-      "https://lh3.googleusercontent.com/cover=w226-h226-l90-rj",
+      "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/100x100bb.jpg",
     tracks: [
       {
         trackNumber: 1,
         title: "Clockwork",
-        artist: "Laufey",
+        artist: "Laufey & Guest",
         isExplicit: true,
         duration: "2:30",
-        playQuery: { kind: "playable", songName: "Clockwork Laufey" },
+        playQuery: { kind: "playable", songName: "Clockwork Laufey & Guest" },
       },
       {
         trackNumber: 2,
@@ -91,39 +94,40 @@ test("parseAlbumDetail parses full album, upgrades cover art, and normalizes tra
         playQuery: { kind: "playable", songName: "Silver Lining Laufey" },
       },
       {
-        trackNumber: 3,
-        title: "Locked Bonus",
+        trackNumber: 1,
+        title: "Bonus Disc Track",
         artist: "Laufey",
         isExplicit: false,
         duration: "3:04",
-        playQuery: { kind: "unavailable" },
-      },
-      {
-        trackNumber: 4,
-        title: "No Video",
-        artist: "Laufey",
-        isExplicit: false,
-        duration: null,
         playQuery: { kind: "unavailable" },
       },
     ],
   });
 });
 
-test("parseAlbumDetail defaults type, handles missing year, and skips malformed tracks", () => {
+test("parseAlbumDetail accepts string collectionId, handles missing optional fields, and assigns fallback track numbers", () => {
   const raw = {
-    browseId: "MPREb_999",
-    title: "Unreleased Archive",
-    tracks: [
-      null,
-      { title: "   " },
-      { title: "Demo One", videoId: "demo1" },
-      { title: "Demo Two", videoId: "demo2", isExplicit: "yes", trackNumber: 2.5 },
+    results: [
+      {
+        wrapperType: "collection",
+        collectionId: "6842594048",
+        collectionName: "Unreleased Archive",
+      },
+      {
+        wrapperType: "track",
+        trackName: "Demo One",
+      },
+      {
+        wrapperType: "track",
+        trackName: "Demo Two",
+        trackNumber: 2.5,
+        trackTimeMillis: 59500,
+      },
     ],
   };
 
   assert.deepEqual(parseAlbumDetail(raw), {
-    browseId: "MPREb_999",
+    browseId: "6842594048",
     title: "Unreleased Archive",
     type: "Album",
     artist: "",
@@ -144,41 +148,56 @@ test("parseAlbumDetail defaults type, handles missing year, and skips malformed 
         title: "Demo Two",
         artist: "",
         isExplicit: false,
-        duration: null,
+        duration: "1:00",
         playQuery: { kind: "playable", songName: "Demo Two" },
       },
     ],
   });
 });
 
-test("parseAlbumDetail rejects non-object, invalid browseId, missing title, and non-array tracks", () => {
+test("parseAlbumDetail rejects missing or invalid payloads", () => {
   assert.throws(() => parseAlbumDetail(null), /unexpected album payload/);
   assert.throws(() => parseAlbumDetail([]), /unexpected album payload/);
+  assert.throws(() => parseAlbumDetail({}), /unexpected album payload/);
   assert.throws(
-    () => parseAlbumDetail({ browseId: "UC123", title: "Bad", tracks: [] }),
+    () => parseAlbumDetail({ results: [] }),
     /unexpected album payload/
   );
   assert.throws(
-    () => parseAlbumDetail({ browseId: "MPREb_1", title: " ", tracks: [] }),
+    () =>
+      parseAlbumDetail({
+        results: [
+          {
+            wrapperType: "collection",
+            collectionId: "MPREb_1",
+            collectionName: "Bad ID",
+          },
+        ],
+      }),
     /unexpected album payload/
   );
   assert.throws(
-    () => parseAlbumDetail({ browseId: "MPREb_1", title: "No Tracks" }),
-    /unexpected album payload/
-  );
-  assert.throws(
-    () => parseAlbumDetail({ browseId: "MPREb_1", title: "Bad Year", year: 2026, tracks: [] }),
+    () =>
+      parseAlbumDetail({
+        results: [
+          {
+            wrapperType: "collection",
+            collectionId: 12345,
+            collectionName: " ",
+          },
+        ],
+      }),
     /unexpected album payload/
   );
 });
 
-test("getAlbum rejects invalid browseId before running ytmusic.py", async () => {
+test("getAlbum rejects invalid browseId before fetching", async () => {
   await assert.rejects(getAlbum("INVALID_ID"), /Invalid album browseId/);
 });
 
-test("ytmusic.py album rejects invalid browseId with exit code 2", async () => {
+test("ytmusic.py album exits with code 2 and prints song-only usage", async () => {
   await assert.rejects(
     runYtMusicScript(["album", "INVALID_ID"], { timeoutMs: 5_000 }),
-    /Python process exited with code 2: Invalid album browseId: INVALID_ID/
+    /Python process exited with code 2: Usage: ytmusic\.py song <query>/
   );
 });
