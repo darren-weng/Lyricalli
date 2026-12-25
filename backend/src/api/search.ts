@@ -45,7 +45,7 @@ const MAX_FETCH_LIMIT = 100;
 const MIN_FETCH_LIMIT = 50;
 const BROWSE_TIMEOUT_MS = 15_000;
 const defaultVocalFilter = createVocalFilter({
-  concurrency: 8,
+  concurrency: 12,
   spacingMs: 0,
 });
 
@@ -351,16 +351,39 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
     ),
   ]);
   const { songs, albums } = parseAppleBrowseCandidates(songsRaw, albumsRaw);
+  const earlyPortraitIds = new Set<string>();
+  let earlyPortraitsPromise: Promise<
+    Map<string, Extract<ArtistPortrait, { kind: "photo" }>>
+  > | null = null;
+
   const catalog = await defaultVocalFilter.filterBrowseCatalog({
     songs,
     albums,
     limit: safeLimit,
     resolveAlbumGenres: () =>
       fetchAlbumPrimaryGenres(albums.map((entry) => entry.card.browseId)),
+    onGuaranteedArtists: (artistIds) => {
+      for (const id of artistIds) {
+        earlyPortraitIds.add(id);
+      }
+      earlyPortraitsPromise = fetchArtistPortraits(artistIds);
+    },
   });
-  const portraits = await fetchArtistPortraits(
-    catalog.artists.map((artist) => artist.browseId)
-  );
+
+  const remainingArtistIds = catalog.artists
+    .map((artist) => artist.browseId)
+    .filter((id) => !earlyPortraitIds.has(id));
+  const [earlyPortraits, remainingPortraits] = await Promise.all([
+    earlyPortraitsPromise ?? Promise.resolve(new Map()),
+    remainingArtistIds.length > 0
+      ? fetchArtistPortraits(remainingArtistIds)
+      : Promise.resolve(new Map()),
+  ]);
+  const portraits = new Map<
+    string,
+    Extract<ArtistPortrait, { kind: "photo" }>
+  >([...earlyPortraits, ...remainingPortraits]);
+
   return {
     ...catalog,
     artists: applyArtistPortraits(catalog.artists, portraits),

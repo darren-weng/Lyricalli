@@ -611,3 +611,49 @@ test("filterBrowseCatalog runs concurrent waves without exceeding remaining limi
     "artist:Jazz4",
   ]);
 });
+
+test("filterBrowseCatalog reports only guaranteed in-shelf artists before LRCLIB completes", async () => {
+  let guaranteed: string[] = [];
+  let songStarted = false;
+
+  const filter = createVocalFilter({
+    concurrency: 2,
+    spacingMs: 0,
+    search: async (params) => {
+      if ("trackName" in params) {
+        songStarted = true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return makeLrclibRows(params.artistName, 1, 0);
+      }
+      return makeLrclibRows(params.q, 5, 0);
+    },
+  });
+
+  const result = await filter.filterBrowseCatalog({
+    limit: 2,
+    songs: [makeSong("1", "S1", "A1", "10")],
+    albums: [
+      makeAlbum("100", "Sleep", "Calm", "30", "New Age"),
+      makeAlbum("101", "Maybe Jazz", "Jazz Band", "31", "Jazz"),
+      makeAlbum("102", "Pop Hit", "Pop Star", "32", "Pop"),
+      makeAlbum("103", "Third Pop", "Late Pop", "33", "Pop"),
+    ],
+    resolveAlbumGenres: async () =>
+      new Map([
+        ["100", "New Age"],
+        ["101", "Jazz"],
+        ["102", "Pop"],
+        ["103", "Pop"],
+      ]),
+    onGuaranteedArtists: (ids) => {
+      guaranteed = [...ids];
+    },
+  });
+
+  assert.equal(songStarted, true);
+  assert.deepEqual(guaranteed, ["32"]);
+  assert.deepEqual(
+    result.artists.map((a) => a.browseId),
+    ["31", "32"]
+  );
+});

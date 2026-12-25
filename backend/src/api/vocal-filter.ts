@@ -37,6 +37,7 @@ export interface BrowseCatalogInput {
   albums: readonly AlbumCandidate[];
   limit: number;
   resolveAlbumGenres?: () => Promise<ReadonlyMap<string, string>>;
+  onGuaranteedArtists?: (artistIds: readonly string[]) => void;
 }
 
 interface CachedVerdict {
@@ -176,6 +177,7 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
     albums,
     limit,
     resolveAlbumGenres,
+    onGuaranteedArtists,
   }: BrowseCatalogInput): Promise<SearchResults> {
     const safeLimit = Number.isFinite(limit)
       ? Math.max(0, Math.trunc(limit))
@@ -184,6 +186,73 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
     let rateLimited = false;
     let madeLiveCall = false;
     const provenVocalArtistIds = new Set<string>();
+
+    function collectGuaranteedArtistIds(
+      candidates: readonly AlbumCandidate[]
+    ): string[] {
+      const guaranteed: string[] = [];
+      const slotArtistIds = new Set<string>();
+      let slotAlbums = 0;
+
+      for (const candidate of candidates) {
+        if (slotAlbums >= safeLimit && slotArtistIds.size >= safeLimit) {
+          break;
+        }
+        if (isBlockedGenre(candidate.primaryGenreName)) {
+          continue;
+        }
+        if (!candidate.artistId || !candidate.card.artist) {
+          if (slotAlbums < safeLimit) {
+            slotAlbums += 1;
+          }
+          continue;
+        }
+        const alreadySeen = slotArtistIds.has(candidate.artistId);
+        if (slotAlbums >= safeLimit && alreadySeen) {
+          continue;
+        }
+        if (slotAlbums < safeLimit) {
+          slotAlbums += 1;
+        }
+        if (!alreadySeen && slotArtistIds.size < safeLimit) {
+          slotArtistIds.add(candidate.artistId);
+          const cached = readCached(`artist:${candidate.artistId}`);
+          const knownVocal =
+            provenVocalArtistIds.has(candidate.artistId) ||
+            (cached !== null && cached.kind === "vocal") ||
+            (cached === null && isObviousVocalGenre(candidate.primaryGenreName));
+          if (knownVocal && cached?.kind !== "instrumental") {
+            guaranteed.push(candidate.artistId);
+          }
+        }
+      }
+
+      return guaranteed;
+    }
+
+    const resolvedAlbumsPromise: Promise<readonly AlbumCandidate[]> = genreMapPromise
+      ? genreMapPromise.then((genreMap) => {
+          const resolved = albums.map((entry) => ({
+            ...entry,
+            primaryGenreName:
+              genreMap.get(entry.card.browseId) ?? entry.primaryGenreName,
+          }));
+          if (onGuaranteedArtists) {
+            const earlyIds = collectGuaranteedArtistIds(resolved);
+            if (earlyIds.length > 0) {
+              onGuaranteedArtists(earlyIds);
+            }
+          }
+          return resolved;
+        })
+      : Promise.resolve(albums);
+
+    if (!genreMapPromise && onGuaranteedArtists) {
+      const earlyIds = collectGuaranteedArtistIds(albums);
+      if (earlyIds.length > 0) {
+        onGuaranteedArtists(earlyIds);
+      }
+    }
 
     async function probe(
       params: Parameters<typeof searchLrclib>[0],
@@ -232,89 +301,135 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
     }
 
     const keptSongs: SongCard[] = [];
-    let songIndex = 0;
-    while (keptSongs.length < safeLimit && songIndex < songs.length) {
-      if (rateLimited) {
-        keptSongs.push(songs[songIndex].card);
-        songIndex += 1;
-        continue;
-      }
+    if (safeLimit > 0 && songs.length > 0) {
+      const songStatuses: Array<VocalStatus | null> = new Array(songs.length).fill(null);
+      let nextDispatch = 0;
+      let commitIdx = 0;
+      let inFlight = 0;
+      let pendingKept = 0;
+      let pendingResolutions: Array<() => void> = [];
 
-      const wave: Array<{
-        candidate: SongCandidate;
-        cacheKey: string;
-        status: VocalStatus | null;
-      }> = [];
-      const toProbe: Array<{
-        candidate: SongCandidate;
-        cacheKey: string;
-        status: VocalStatus | null;
-      }> = [];
-      let guaranteedKept = 0;
+      const waitForCompletion = () =>
+        new Promise<void>((resolve) => {
+          pendingResolutions.push(resolve);
+        });
 
-      while (songIndex < songs.length) {
-        const remaining = safeLimit - keptSongs.length - guaranteedKept;
-        if (remaining <= 0) {
-          break;
+      const notifyCompletion = () => {
+        const resolvers = pendingResolutions;
+        pendingResolutions = [];
+        for (const resolve of resolvers) {
+          resolve();
         }
-        const candidate = songs[songIndex];
-        const cacheKey = `song:${candidate.card.id}`;
-        const cached = readCached(cacheKey);
-        if (cached !== null) {
-          wave.push({ candidate, cacheKey, status: cached });
-          songIndex += 1;
-          if (cached.kind === "vocal") {
-            guaranteedKept += 1;
+      };
+
+      const commitReadySongs = () => {
+        while (commitIdx < songs.length && keptSongs.length < safeLimit) {
+          const status = songStatuses[commitIdx];
+          if (status === null) {
+            break;
           }
-          continue;
+          const candidate = songs[commitIdx];
+          commitIdx += 1;
+          if (status.kind === "vocal") {
+            pendingKept -= 1;
+            keptSongs.push(candidate.card);
+            if (candidate.artistId !== "") {
+              provenVocalArtistIds.add(candidate.artistId);
+            }
+          } else if (status.kind === "error") {
+            pendingKept -= 1;
+            keptSongs.push(candidate.card);
+          }
         }
-        if (toProbe.length >= concurrency || toProbe.length >= remaining) {
-          break;
-        }
-        const entry = { candidate, cacheKey, status: null };
-        wave.push(entry);
-        toProbe.push(entry);
-        songIndex += 1;
-      }
+      };
 
-      if (toProbe.length > 0) {
-        await Promise.all(
-          toProbe.map(async (entry) => {
-            const status = await probe(
-              {
-                trackName: entry.candidate.card.title,
-                artistName: entry.candidate.card.artist,
-              },
-              classifySongVocalStatus,
-              `song ${entry.candidate.card.id}`
-            );
-            writeCached(entry.cacheKey, status);
-            entry.status = status;
-          })
-        );
-      }
-
-      for (const entry of wave) {
+      while (keptSongs.length < safeLimit) {
+        commitReadySongs();
         if (keptSongs.length >= safeLimit) {
           break;
         }
-        const status = entry.status ?? { kind: "error" };
-        if (status.kind === "vocal" || status.kind === "error") {
-          keptSongs.push(entry.candidate.card);
-          if (status.kind === "vocal" && entry.candidate.artistId !== "") {
-            provenVocalArtistIds.add(entry.candidate.artistId);
+
+        while (
+          nextDispatch < songs.length &&
+          keptSongs.length + pendingKept < safeLimit
+        ) {
+          const cached = readCached(`song:${songs[nextDispatch].card.id}`);
+          if (cached === null) {
+            break;
           }
+          songStatuses[nextDispatch] = cached;
+          if (cached.kind === "vocal" || cached.kind === "error") {
+            pendingKept += 1;
+          }
+          nextDispatch += 1;
+        }
+        commitReadySongs();
+        if (keptSongs.length >= safeLimit) {
+          break;
+        }
+
+        if (rateLimited) {
+          while (nextDispatch < songs.length && keptSongs.length < safeLimit) {
+            songStatuses[nextDispatch] = { kind: "error" };
+            pendingKept += 1;
+            nextDispatch += 1;
+            commitReadySongs();
+          }
+          break;
+        }
+
+        while (
+          nextDispatch < songs.length &&
+          inFlight < concurrency &&
+          keptSongs.length + pendingKept + inFlight < safeLimit
+        ) {
+          const idx = nextDispatch;
+          const candidate = songs[idx];
+          const cacheKey = `song:${candidate.card.id}`;
+          const cached = readCached(cacheKey);
+          if (cached !== null) {
+            songStatuses[idx] = cached;
+            if (cached.kind === "vocal" || cached.kind === "error") {
+              pendingKept += 1;
+            }
+            nextDispatch += 1;
+            continue;
+          }
+
+          nextDispatch += 1;
+          inFlight += 1;
+          void probe(
+            {
+              trackName: candidate.card.title,
+              artistName: candidate.card.artist,
+            },
+            classifySongVocalStatus,
+            `song ${candidate.card.id}`
+          ).then((status) => {
+            writeCached(cacheKey, status);
+            songStatuses[idx] = status;
+            if (status.kind === "vocal" || status.kind === "error") {
+              pendingKept += 1;
+            }
+            inFlight -= 1;
+            notifyCompletion();
+          });
+        }
+
+        commitReadySongs();
+        if (keptSongs.length >= safeLimit) {
+          break;
+        }
+        if (inFlight === 0 && nextDispatch >= songs.length) {
+          break;
+        }
+        if (inFlight > 0) {
+          await waitForCompletion();
         }
       }
     }
 
-    const genreMap = genreMapPromise ? await genreMapPromise : null;
-    const resolvedAlbums: readonly AlbumCandidate[] = genreMap
-      ? albums.map((entry) => ({
-          ...entry,
-          primaryGenreName: genreMap.get(entry.card.browseId) ?? entry.primaryGenreName,
-        }))
-      : albums;
+    const resolvedAlbums = await resolvedAlbumsPromise;
 
     const keptAlbums: AlbumCard[] = [];
     const keptArtists: ArtistCard[] = [];
