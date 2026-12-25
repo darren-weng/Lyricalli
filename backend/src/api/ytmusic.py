@@ -7,6 +7,8 @@ DEFAULT_LIMIT = 25
 MAX_LIMIT = 50
 TOP_SONGS_PLAYLIST_ID = "PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI"
 YEAR_RE = re.compile(r"^\d{4}$")
+YEAR_EXTRACT_RE = re.compile(r"\b(\d{4})\b")
+ALBUM_BROWSE_ID_RE = re.compile(r"^MPRE[A-Za-z0-9_-]+$")
 ALBUM_TYPES = {"Album", "Single", "EP"}
 
 
@@ -383,9 +385,110 @@ def handle_browse(ytmusic: YTMusic, limit: int) -> int:
     return 0
 
 
+def extract_year(raw) -> str:
+    if isinstance(raw, bool) or raw is None:
+        return ""
+    if isinstance(raw, int):
+        text = str(raw)
+    elif isinstance(raw, str):
+        text = raw.strip()
+    else:
+        return ""
+    if not text:
+        return ""
+    if YEAR_RE.match(text):
+        return text
+    match = YEAR_EXTRACT_RE.search(text)
+    return match.group(1) if match else ""
+
+
+def handle_album(ytmusic: YTMusic, browse_id: str) -> int:
+    if not ALBUM_BROWSE_ID_RE.fullmatch(browse_id):
+        print(f"Invalid album browseId: {browse_id}", file=sys.stderr)
+        return 2
+
+    try:
+        album_data = ytmusic.get_album(browse_id)
+    except Exception as exc:
+        print(f"Failed to fetch album {browse_id}: {exc}", file=sys.stderr)
+        return 1
+
+    if not isinstance(album_data, dict):
+        print(f"Unexpected album payload for {browse_id}", file=sys.stderr)
+        return 1
+
+    raw_title = album_data.get("title")
+    title = raw_title.strip() if isinstance(raw_title, str) else ""
+    if not title:
+        print(f"Album {browse_id} is missing a title", file=sys.stderr)
+        return 1
+
+    artist = join_artists(album_data)
+    raw_type = album_data.get("type")
+    album_type = (
+        raw_type.strip()
+        if isinstance(raw_type, str) and raw_type.strip()
+        else "Album"
+    )
+    year = extract_year(album_data.get("year"))
+    thumbnail_url = pick_largest_thumbnail(album_data.get("thumbnails"))
+
+    raw_tracks = album_data.get("tracks")
+    tracks: list[dict] = []
+    if isinstance(raw_tracks, list):
+        index = 1
+        for track in raw_tracks:
+            if not isinstance(track, dict):
+                continue
+            raw_track_title = track.get("title")
+            track_title = (
+                raw_track_title.strip() if isinstance(raw_track_title, str) else ""
+            )
+            if not track_title:
+                continue
+
+            raw_track_num = track.get("trackNumber")
+            track_number = (
+                raw_track_num
+                if isinstance(raw_track_num, int)
+                and not isinstance(raw_track_num, bool)
+                and raw_track_num > 0
+                else index
+            )
+            raw_duration = track.get("duration")
+            duration = raw_duration.strip() if isinstance(raw_duration, str) else ""
+            raw_video_id = track.get("videoId")
+            video_id = raw_video_id.strip() if isinstance(raw_video_id, str) else ""
+
+            tracks.append(
+                {
+                    "trackNumber": track_number,
+                    "title": track_title,
+                    "artist": join_artists(track) or artist,
+                    "isExplicit": track.get("isExplicit") is True,
+                    "duration": duration,
+                    "videoId": video_id,
+                    "isAvailable": False if track.get("isAvailable") is False else True,
+                }
+            )
+            index += 1
+
+    payload = {
+        "browseId": browse_id,
+        "title": title,
+        "type": album_type,
+        "artist": artist,
+        "year": year,
+        "thumbnailUrl": thumbnail_url,
+        "tracks": tracks,
+    }
+    print(json.dumps(payload, ensure_ascii=False))
+    return 0
+
+
 def print_usage() -> None:
     print(
-        "Usage: ytmusic.py <song <query> | browse [limit]>",
+        "Usage: ytmusic.py <song <query> | browse [limit] | album <browseId>>",
         file=sys.stderr,
     )
 
@@ -411,6 +514,16 @@ def main(argv: list[str] | None = None) -> int:
             print_usage()
             return 2
         return handle_browse(YTMusic(), limit)
+
+    if command == "album":
+        if len(args) < 2:
+            print_usage()
+            return 2
+        browse_id = args[1]
+        if not ALBUM_BROWSE_ID_RE.fullmatch(browse_id):
+            print(f"Invalid album browseId: {browse_id}", file=sys.stderr)
+            return 2
+        return handle_album(YTMusic(), browse_id)
 
     print_usage()
     return 2

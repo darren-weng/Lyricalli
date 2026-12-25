@@ -6,6 +6,8 @@ import fs from "fs";
 import { getLyrics } from "./api/lrclib";
 import { browseCatalog } from "./api/search";
 import { createBrowseCache } from "./api/browse-cache";
+import { getAlbum } from "./api/album";
+import { createAlbumHandler } from "./routes/album";
 import { createSearchHandler } from "./routes/search";
 
 const app = express();
@@ -40,7 +42,13 @@ const searchHandler = createSearchHandler({
   viewPath: path.join(htmlDir, "search-page"),
 });
 
+const albumHandler = createAlbumHandler({
+  getAlbum,
+  viewPath: path.join(htmlDir, "album-page"),
+});
+
 app.get("/", searchHandler);
+app.get("/album/:browseId", albumHandler);
 
 interface PlayRequestBody {
   songName?: string;

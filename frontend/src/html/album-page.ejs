@@ -1,0 +1,132 @@
+<%
+  function initialsFor(label) {
+    const cleaned = String(label || "").trim().replace(/\s+/g, " ");
+    if (!cleaned) return "?";
+    const words = cleaned.split(" ");
+    if (words.length >= 2) {
+      const first = Array.from(words[0])[0] || "";
+      const second = Array.from(words[1])[0] || "";
+      return (first + second).toUpperCase();
+    }
+    return Array.from(words[0]).slice(0, 2).join("").toUpperCase();
+  }
+
+  function fallbackToneClass(label) {
+    const text = String(label || "");
+    let sum = 0;
+    for (const ch of text) {
+      sum += ch.codePointAt(0) || 0;
+    }
+    return "art-tone-" + (sum % 6);
+  }
+-%>
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/style/style.css" />
+    <link rel="stylesheet" href="/style/search-header.css" />
+    <link rel="stylesheet" href="/style/album-page.css" />
+    <script src="/script/search-header.js" defer></script>
+    <script src="/script/search-page.js" defer></script>
+    <title>Lyricalli | <%= state.kind === "album" ? state.album.title : "Album" %></title>
+  </head>
+  <body class="album-page">
+<%- include("partials/search-header", { brandHref: "/" }) %>
+
+    <main class="album-main">
+      <% if (state.kind === "invalid") { %>
+        <section class="status-panel" role="alert" aria-labelledby="status-heading">
+          <h1 id="status-heading">Album not found.</h1>
+          <p>That album link is invalid. Head back to search to browse available albums.</p>
+          <a class="retry-btn" href="/">Back to search</a>
+        </section>
+      <% } else if (state.kind === "error") { %>
+        <section class="status-panel" role="alert" aria-labelledby="status-heading">
+          <h1 id="status-heading"><%= state.message %></h1>
+          <p>YouTube Music did not return album details in time. Try reloading in a moment.</p>
+          <a class="retry-btn" href="/">Back to search</a>
+        </section>
+      <% } else { %>
+        <%
+          const album = state.album;
+          const initials = initialsFor(album.title);
+          const toneClass = fallbackToneClass(album.title);
+          const songCount = album.tracks.length;
+        %>
+        <section class="album-hero">
+          <div class="album-cover">
+            <div class="art-wrap">
+              <% if (album.thumbnailUrl) { %>
+                <img
+                  src="<%= album.thumbnailUrl %>"
+                  data-fallback-src="<%= album.fallbackThumbnailUrl %>"
+                  alt=""
+                  decoding="async"
+                />
+                <div class="art-fallback <%= toneClass %> is-hidden" aria-hidden="true"><%= initials %></div>
+              <% } else { %>
+                <div class="art-fallback <%= toneClass %>" aria-hidden="true"><%= initials %></div>
+              <% } %>
+            </div>
+          </div>
+          <div class="album-hero-meta">
+            <span class="album-type"><%= album.type %></span>
+            <h1 class="album-title"><%= album.title %></h1>
+            <div class="album-meta-line"><% if (album.artist) { %><span class="album-meta-artist"><%= album.artist %></span><span class="album-meta-sep" aria-hidden="true">&bull;</span><% } %><% if (album.year) { %><span><%= album.year %></span><span class="album-meta-sep" aria-hidden="true">&bull;</span><% } %><span><%= songCount %> <%= songCount === 1 ? "song" : "songs" %></span></div>
+          </div>
+        </section>
+
+        <section aria-label="Album tracks">
+          <div class="track-header" aria-hidden="true">
+            <span class="col-num">#</span>
+            <span>Title</span>
+            <span class="col-dur">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <polyline points="12 7 12 12 15.5 14"></polyline>
+              </svg>
+            </span>
+          </div>
+          <ol class="track-list">
+            <% for (const track of album.tracks) { %>
+              <li>
+                <% if (track.playQuery.kind === "playable") { %>
+                  <form method="POST" action="/play">
+                    <input
+                      type="hidden"
+                      name="songName"
+                      value="<%= track.playQuery.songName %>"
+                    />
+                    <button type="submit" class="track-row track-btn">
+                      <span class="track-num"><%= track.trackNumber %></span>
+                      <span class="track-main">
+                        <span class="track-title"><%= track.title %></span>
+                        <% if (track.isExplicit || track.artist) { %>
+                          <span class="track-sub"><% if (track.isExplicit) { %><span class="explicit-badge" role="img" aria-label="Explicit">E</span><% } %><% if (track.artist) { %><span class="track-artist"><%= track.artist %></span><% } %></span>
+                        <% } %>
+                      </span>
+                      <span class="track-dur"><%= track.duration ?? "" %></span>
+                    </button>
+                  </form>
+                <% } else { %>
+                  <div class="track-row is-unavailable" aria-disabled="true">
+                    <span class="track-num"><%= track.trackNumber %></span>
+                    <span class="track-main">
+                      <span class="track-title"><%= track.title %></span>
+                      <% if (track.isExplicit || track.artist) { %>
+                        <span class="track-sub"><% if (track.isExplicit) { %><span class="explicit-badge" role="img" aria-label="Explicit">E</span><% } %><% if (track.artist) { %><span class="track-artist"><%= track.artist %></span><% } %></span>
+                      <% } %>
+                    </span>
+                    <span class="track-dur"><%= track.duration ?? "" %></span>
+                  </div>
+                <% } %>
+              </li>
+            <% } %>
+          </ol>
+        </section>
+      <% } %>
+    </main>
+  </body>
+</html>

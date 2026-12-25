@@ -44,11 +44,11 @@ const UPGRADEABLE_HOSTS = new Set([
 ]);
 const GOOGLE_SIZE_SUFFIX_RE = /=w\d+-h\d+[^/?#]*$/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function readRequiredString(
+export function readRequiredString(
   record: Record<string, unknown>,
   key: string
 ): string | null {
@@ -58,7 +58,7 @@ function readRequiredString(
   return trimmed === "" ? null : trimmed;
 }
 
-function readOptionalString(
+export function readOptionalString(
   record: Record<string, unknown>,
   key: string
 ): { ok: true; value: string } | { ok: false } {
