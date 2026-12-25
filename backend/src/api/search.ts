@@ -44,7 +44,10 @@ const MAX_LIMIT = 50;
 const MAX_FETCH_LIMIT = 100;
 const MIN_FETCH_LIMIT = 50;
 const BROWSE_TIMEOUT_MS = 15_000;
-const defaultVocalFilter = createVocalFilter();
+const defaultVocalFilter = createVocalFilter({
+  concurrency: 8,
+  spacingMs: 0,
+});
 
 const APPLE_ID_RE = /^\d+$/;
 const APPLE_ARTWORK_HOST_RE = /^is\d+-ssl\.mzstatic\.com$/i;
@@ -348,17 +351,12 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
     ),
   ]);
   const { songs, albums } = parseAppleBrowseCandidates(songsRaw, albumsRaw);
-  const genreMap = await fetchAlbumPrimaryGenres(
-    albums.map((entry) => entry.card.browseId)
-  );
-  const enrichedAlbums = albums.map((entry) => ({
-    ...entry,
-    primaryGenreName: genreMap.get(entry.card.browseId) ?? "",
-  }));
   const catalog = await defaultVocalFilter.filterBrowseCatalog({
     songs,
-    albums: enrichedAlbums,
+    albums,
     limit: safeLimit,
+    resolveAlbumGenres: () =>
+      fetchAlbumPrimaryGenres(albums.map((entry) => entry.card.browseId)),
   });
   const portraits = await fetchArtistPortraits(
     catalog.artists.map((artist) => artist.browseId)

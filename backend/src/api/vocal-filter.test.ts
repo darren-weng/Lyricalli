@@ -528,3 +528,86 @@ test("filterBrowseCatalog caches vocal and instrumental for verdictTtlMs, missin
     "Missing Song",
   ]);
 });
+
+test("filterBrowseCatalog runs concurrent waves without exceeding remaining limit and overlaps genre lookup", async () => {
+  let active = 0;
+  let maxActive = 0;
+  let genreStartedBeforeSongFinished = false;
+  let firstSongFinished = false;
+  const calls: string[] = [];
+
+  const filter = createVocalFilter({
+    concurrency: 3,
+    spacingMs: 0,
+    search: async (params) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      const label =
+        "trackName" in params ? `song:${params.trackName}` : `artist:${params.q}`;
+      calls.push(label);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active -= 1;
+      if (label.startsWith("song:")) {
+        firstSongFinished = true;
+      }
+      if ("trackName" in params) {
+        return makeLrclibRows(params.artistName, 1, 0);
+      }
+      return makeLrclibRows(params.q, 5, 0);
+    },
+  });
+
+  const result = await filter.filterBrowseCatalog({
+    limit: 4,
+    songs: [
+      makeSong("1", "S1", "A1", "10"),
+      makeSong("2", "S2", "A2", "11"),
+      makeSong("3", "S3", "A3", "12"),
+      makeSong("4", "S4", "A4", "13"),
+      makeSong("5", "S5", "A5", "14"),
+    ],
+    albums: [
+      makeAlbum("201", "Al1", "Jazz1", "20", ""),
+      makeAlbum("202", "Al2", "Jazz1", "20", ""),
+      makeAlbum("203", "Al3", "Jazz2", "21", ""),
+      makeAlbum("204", "Al4", "Jazz3", "22", ""),
+      makeAlbum("205", "Al5", "Jazz4", "23", ""),
+    ],
+    resolveAlbumGenres: async () => {
+      genreStartedBeforeSongFinished = !firstSongFinished;
+      return new Map([
+        ["201", "Jazz"],
+        ["202", "Jazz"],
+        ["203", "Jazz"],
+        ["204", "Pop"],
+        ["205", "Jazz"],
+      ]);
+    },
+  });
+
+  assert.equal(genreStartedBeforeSongFinished, true);
+  assert.equal(maxActive, 3);
+  assert.deepEqual(
+    result.songs.map((s) => s.id),
+    ["1", "2", "3", "4"]
+  );
+  assert.deepEqual(
+    result.albums.map((a) => a.browseId),
+    ["201", "202", "203", "204"]
+  );
+  assert.deepEqual(
+    result.artists.map((a) => a.browseId),
+    ["20", "21", "22", "23"]
+  );
+  assert.deepEqual(calls.slice(0, 4), [
+    "song:S1",
+    "song:S2",
+    "song:S3",
+    "song:S4",
+  ]);
+  assert.deepEqual(calls.slice(4), [
+    "artist:Jazz1",
+    "artist:Jazz2",
+    "artist:Jazz4",
+  ]);
+});
