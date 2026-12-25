@@ -121,6 +121,7 @@ test("issues 3 entity requests and drops malformed records", async () => {
             collectionType: "Album",
             collectionId: 202,
             collectionName: "Bewitched",
+            artistId: 101,
             artistName: "Laufey",
             releaseDate: "2023-09-08T07:00:00Z",
             artworkUrl100:
@@ -149,6 +150,7 @@ test("issues 3 entity requests and drops malformed records", async () => {
           kind: "song",
           trackId: 302,
           trackName: "From The Start",
+          artistId: 101,
           artistName: "Laufey",
           collectionName: "Bewitched",
           collectionId: 202,
@@ -208,10 +210,54 @@ test("issues 3 entity requests and drops malformed records", async () => {
   });
 });
 
-test("dedupes artists by id and exact name, keeps Apple popularity order among prefix matches, and re-hydrates portraits", async () => {
+test("dedupes artists by id and exact name, filters uncorroborated artists, keeps Apple popularity order, and re-hydrates portraits", async () => {
   const { getSuggestions, portraitCache } = createTestDeps(async (input) => {
     const entity = new URL(urlOf(input)).searchParams.get("entity");
-    if (entity !== "musicArtist") return jsonResponse({ results: [] });
+    if (entity === "album") {
+      return jsonResponse({
+        results: [
+          {
+            wrapperType: "collection",
+            collectionType: "Album",
+            collectionId: 900,
+            collectionName: "DAMN.",
+            artistId: 2,
+            artistName: "Kendrick Lamar",
+          },
+        ],
+      });
+    }
+    if (entity === "song") {
+      return jsonResponse({
+        results: [
+          {
+            wrapperType: "track",
+            kind: "song",
+            trackId: 901,
+            trackName: "Track A",
+            artistId: 3,
+            artistName: "Kendrick",
+          },
+          {
+            wrapperType: "track",
+            kind: "song",
+            trackId: 902,
+            trackName: "Track B",
+            artistId: 5,
+            artistName: "Kendrick Scott",
+          },
+          {
+            wrapperType: "track",
+            kind: "song",
+            trackId: 903,
+            trackName: "Blocked Track",
+            isStreamable: false,
+            artistId: 6,
+            artistName: "Kendrick Ghost",
+          },
+        ],
+      });
+    }
     return jsonResponse({
       results: [
         { wrapperType: "artist", artistId: 1, artistName: "DJ Kendrick" },
@@ -220,6 +266,8 @@ test("dedupes artists by id and exact name, keeps Apple popularity order among p
         { wrapperType: "artist", artistId: 4, artistName: "kendrick" },
         { wrapperType: "artist", artistId: 3, artistName: "Kendrick Duplicate" },
         { wrapperType: "artist", artistId: 5, artistName: "Kendrick Scott" },
+        { wrapperType: "artist", artistId: 6, artistName: "Kendrick Ghost" },
+        { wrapperType: "artist", artistId: 99, artistName: "Kendrick Squatter" },
       ],
     });
   });
@@ -459,6 +507,20 @@ test("caches completed queries and coalesces concurrent in-flight requests", asy
     if (entity === "musicArtist") {
       return jsonResponse({
         results: [{ wrapperType: "artist", artistId: 7, artistName: "Sade" }],
+      });
+    }
+    if (entity === "song") {
+      return jsonResponse({
+        results: [
+          {
+            wrapperType: "track",
+            kind: "song",
+            trackId: 70,
+            trackName: "Smooth Operator",
+            artistId: 7,
+            artistName: "Sade",
+          },
+        ],
       });
     }
     return jsonResponse({ results: [] });

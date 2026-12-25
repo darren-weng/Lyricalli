@@ -212,9 +212,35 @@ function parseRetryAfterMs(headerValue: string | null): number {
   return clamped * 1000;
 }
 
+function collectEvidenceArtistIds(
+  albumResults: readonly unknown[],
+  songResults: readonly unknown[]
+): Set<string> {
+  const ids = new Set<string>();
+  for (const item of albumResults) {
+    if (!isRecord(item) || item.wrapperType !== "collection") continue;
+    const artistId = readNumericId(item.artistId);
+    if (artistId) ids.add(artistId);
+  }
+  for (const item of songResults) {
+    if (
+      !isRecord(item) ||
+      item.wrapperType !== "track" ||
+      item.kind !== "song" ||
+      item.isStreamable === false
+    ) {
+      continue;
+    }
+    const artistId = readNumericId(item.artistId);
+    if (artistId) ids.add(artistId);
+  }
+  return ids;
+}
+
 function rankArtistSuggestions(
   results: readonly unknown[],
-  queryKey: string
+  queryKey: string,
+  evidenceArtistIds: ReadonlySet<string> | null
 ): ArtistSuggestion[] {
   const seenIds = new Set<string>();
   const seenNames = new Set<string>();
@@ -231,6 +257,9 @@ function rankArtistSuggestions(
     const browseId = readNumericId(item.artistId);
     const name = readRequiredString(item, "artistName");
     if (!browseId || !name) continue;
+    if (evidenceArtistIds !== null && !evidenceArtistIds.has(browseId)) {
+      continue;
+    }
 
     const nameKey = normalizeMatchKey(name);
     if (seenIds.has(browseId) || seenNames.has(nameKey)) continue;
@@ -604,10 +633,10 @@ export function createSuggester(
       let degraded = false;
       const readBucket = (
         settled: PromiseSettledResult<EntityFetchResult>
-      ): unknown[] => {
+      ): { ok: boolean; results: unknown[] } => {
         if (settled.status !== "fulfilled") {
           degraded = true;
-          return [];
+          return { ok: false, results: [] };
         }
         if (!settled.value.ok) {
           degraded = true;
@@ -617,20 +646,29 @@ export function createSuggester(
               now() + settled.value.retryAfterMs
             );
           }
-          return [];
+          return { ok: false, results: [] };
         }
-        return settled.value.results;
+        return { ok: true, results: settled.value.results };
       };
 
-      const artistResults = readBucket(artistSettled);
-      const albumResults = readBucket(albumSettled);
-      const songResults = readBucket(songSettled);
+      const artistBucket = readBucket(artistSettled);
+      const albumBucket = readBucket(albumSettled);
+      const songBucket = readBucket(songSettled);
+      // Skip the cross-check if album or song fetches failed so partial outages do not wipe valid artists.
+      const evidenceArtistIds =
+        albumBucket.ok && songBucket.ok
+          ? collectEvidenceArtistIds(albumBucket.results, songBucket.results)
+          : null;
 
       const response: SuggestResponse = {
         query,
-        artists: rankArtistSuggestions(artistResults, cacheKey),
-        albums: rankAlbumSuggestions(albumResults, cacheKey),
-        songs: rankSongSuggestions(songResults, cacheKey),
+        artists: rankArtistSuggestions(
+          artistBucket.results,
+          cacheKey,
+          evidenceArtistIds
+        ),
+        albums: rankAlbumSuggestions(albumBucket.results, cacheKey),
+        songs: rankSongSuggestions(songBucket.results, cacheKey),
         degraded,
       };
 
