@@ -243,3 +243,32 @@ test("fetchArtistPortrait stops reading and cancels the stream after </head>", a
   assert.equal(chunksPulled, 2);
   assert.equal(cancelled, true);
 });
+
+test("fetchArtistPortrait uses validated direct artistUrl and ignores unsafe URLs", async () => {
+  const requested: string[] = [];
+  const fetchImpl = createMockFetch(async (url) => {
+    requested.push(url);
+    return new Response(
+      '<meta property="og:image" content="https://is1-ssl.mzstatic.com/image/thumb/Features/v4/aa/1200x630cw.png" />',
+      { status: 200 }
+    );
+  });
+
+  await fetchArtistPortrait(
+    "1504424880",
+    fetchImpl,
+    5_000,
+    "https://music.apple.com/us/artist/laufey/1504424880"
+  );
+  await fetchArtistPortrait(
+    "1504424880",
+    fetchImpl,
+    5_000,
+    "https://evil.example.com/us/artist/laufey/1504424880"
+  );
+
+  assert.deepEqual(requested, [
+    "https://music.apple.com/us/artist/laufey/1504424880",
+    "https://music.apple.com/us/artist/1504424880",
+  ]);
+});

@@ -21,6 +21,7 @@ export interface SongCandidate {
 export interface AlbumCandidate {
   card: AlbumCard;
   artistId: string;
+  artistUrl?: string;
   primaryGenreName: string;
 }
 

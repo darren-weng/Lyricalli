@@ -1,3 +1,4 @@
+import { upstreamFetch } from "./http-client";
 import {
   isRecord,
   isValidAppleId,
@@ -179,7 +180,7 @@ export async function getAlbum(browseId: string): Promise<AlbumDetail> {
   }
   return defaultAlbumCache.getOrLoad(browseId, async () => {
     const url = `https://itunes.apple.com/lookup?id=${encodeURIComponent(browseId)}&entity=song&country=us`;
-    const response = await fetch(url, {
+    const response = await upstreamFetch(url, {
       signal: AbortSignal.timeout(ALBUM_TIMEOUT_MS),
     });
     if (!response.ok) {

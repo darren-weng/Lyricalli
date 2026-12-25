@@ -3,6 +3,7 @@ import {
   fetchArtistPortraits,
   type ArtistPortrait,
 } from "./artist-portrait";
+import { preconnectOrigin, upstreamFetch } from "./http-client";
 import { probeSongVocalViaGet } from "./lrclib";
 import { getDefaultCacheFile } from "./ttl-cache";
 import {
@@ -165,6 +166,25 @@ function parseAppleSong(raw: unknown): SongCandidate | null {
   };
 }
 
+function sanitizeAppleArtistUrl(rawUrl: string): string {
+  if (rawUrl === "") return "";
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.protocol === "https:" &&
+      parsed.hostname.toLowerCase() === "music.apple.com" &&
+      parsed.pathname.startsWith("/us/artist/")
+    ) {
+      parsed.search = "";
+      parsed.hash = "";
+      return parsed.toString();
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
+
 function parseAppleAlbum(raw: unknown): AlbumCandidate | null {
   if (!isRecord(raw)) return null;
   const browseId = readRequiredString(raw, "id");
@@ -172,6 +192,7 @@ function parseAppleAlbum(raw: unknown): AlbumCandidate | null {
   const artist = readOptionalString(raw, "artistName");
   const releaseDate = readOptionalString(raw, "releaseDate");
   const artistId = readOptionalString(raw, "artistId");
+  const artistUrl = readOptionalString(raw, "artistUrl");
   const thumbnail = readOptionalString(raw, "artworkUrl100");
   if (
     !browseId ||
@@ -195,6 +216,7 @@ function parseAppleAlbum(raw: unknown): AlbumCandidate | null {
       fallbackThumbnailUrl: thumbnail.value,
     },
     artistId: artistId.ok && isValidAppleId(artistId.value) ? artistId.value : "",
+    artistUrl: artistUrl.ok ? sanitizeAppleArtistUrl(artistUrl.value) : "",
     primaryGenreName: "",
   };
 }
@@ -281,7 +303,7 @@ export async function fetchAlbumPrimaryGenres(
     return genres;
   }
 
-  const fetchImpl = options?.fetchImpl ?? fetch;
+  const fetchImpl = options?.fetchImpl ?? upstreamFetch;
   const timeoutMs = options?.timeoutMs ?? BROWSE_TIMEOUT_MS;
   const url = `https://itunes.apple.com/lookup?id=${validUniqueIds.join(",")}&country=us`;
 
@@ -318,7 +340,7 @@ export async function fetchAlbumPrimaryGenres(
 }
 
 async function fetchAppleJson(url: string): Promise<unknown> {
-  const response = await fetch(url, {
+  const response = await upstreamFetch(url, {
     signal: AbortSignal.timeout(BROWSE_TIMEOUT_MS),
   });
   if (!response.ok) {
@@ -350,6 +372,10 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
     MAX_FETCH_LIMIT,
     Math.max(safeLimit * 2, MIN_FETCH_LIMIT)
   );
+  preconnectOrigin("https://itunes.apple.com");
+  preconnectOrigin("https://music.apple.com");
+  preconnectOrigin("https://lrclib.net");
+
   const [songsRaw, albumsRaw] = await Promise.all([
     fetchAppleJson(
       `https://rss.marketingtools.apple.com/api/v2/us/music/most-played/${fetchLimit}/songs.json`
@@ -359,6 +385,12 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
     ),
   ]);
   const { songs, albums } = parseAppleBrowseCandidates(songsRaw, albumsRaw);
+  const artistUrls = new Map<string, string>();
+  for (const entry of albums) {
+    if (entry.artistId && entry.artistUrl && !artistUrls.has(entry.artistId)) {
+      artistUrls.set(entry.artistId, entry.artistUrl);
+    }
+  }
   const earlyPortraitIds = new Set<string>();
   let earlyPortraitsPromise: Promise<
     Map<string, Extract<ArtistPortrait, { kind: "photo" }>>
@@ -376,6 +408,7 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
       }
       earlyPortraitsPromise = fetchArtistPortraits(artistIds, {
         cache: defaultPortraitCache,
+        artistUrls,
       });
     },
   });
@@ -388,6 +421,7 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
     remainingArtistIds.length > 0
       ? fetchArtistPortraits(remainingArtistIds, {
           cache: defaultPortraitCache,
+          artistUrls,
         })
       : Promise.resolve(new Map()),
   ]);

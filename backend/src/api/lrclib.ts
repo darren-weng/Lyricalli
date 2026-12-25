@@ -1,3 +1,4 @@
+import { upstreamFetch } from "./http-client";
 import { runYtMusicScript } from "./ytmusic-runner";
 import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
 
@@ -273,7 +274,7 @@ export async function probeSongVocalViaGet(
 ): Promise<"vocal" | "unknown"> {
   const query = `track_name=${encodeURIComponent(params.trackName)}&artist_name=${encodeURIComponent(params.artistName)}`;
   const url = `${rootUrl}get?${query}`;
-  const fetchImpl = options?.fetchImpl ?? fetch;
+  const fetchImpl = options?.fetchImpl ?? upstreamFetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
 
   const response = await fetchImpl(url, {
@@ -304,7 +305,7 @@ export async function searchLrclib(
       ? `q=${encodeURIComponent(params.q)}`
       : `track_name=${encodeURIComponent(params.trackName)}&artist_name=${encodeURIComponent(params.artistName)}`;
   const url = `${rootUrl}search?${query}`;
-  const fetchImpl = options?.fetchImpl ?? fetch;
+  const fetchImpl = options?.fetchImpl ?? upstreamFetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
 
   const response = await fetchImpl(url, {
@@ -372,7 +373,7 @@ export async function getLyrics(track: string): Promise<SongData> {
 
     console.log(url);
 
-    const response = await fetch(url, buildFetchOptions());
+    const response = await upstreamFetch(url, buildFetchOptions());
     if (!response.ok) {
       if (response.status === 429) {
         throw new Error(

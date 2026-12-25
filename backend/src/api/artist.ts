@@ -4,6 +4,7 @@ import {
   fetchArtistPortrait,
   type ArtistPortrait,
 } from "./artist-portrait";
+import { upstreamFetch } from "./http-client";
 import {
   isRecord,
   isValidAppleId,
@@ -319,7 +320,7 @@ export async function getArtist(
   }
 
   const useCache = deps?.fetchImpl === undefined;
-  const fetchImpl = deps?.fetchImpl ?? fetch;
+  const fetchImpl = deps?.fetchImpl ?? upstreamFetch;
   const lookupTimeoutMs = deps?.lookupTimeoutMs ?? DEFAULT_LOOKUP_TIMEOUT_MS;
   const portraitTimeoutMs =
     deps?.portraitTimeoutMs ?? DEFAULT_PORTRAIT_TIMEOUT_MS;

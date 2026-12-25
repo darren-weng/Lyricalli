@@ -1,3 +1,4 @@
+import { upstreamFetch } from "./http-client";
 import { createTtlCache, getDefaultCacheFile, type TtlCache } from "./ttl-cache";
 
 export type ArtistPortrait =
@@ -11,6 +12,7 @@ export interface FetchArtistPortraitsOptions {
   timeoutMs?: number;
   concurrency?: number;
   cache?: TtlCache<ArtistPhotoPortrait>;
+  artistUrls?: ReadonlyMap<string, string>;
 }
 
 export const DEFAULT_PORTRAIT_TIMEOUT_MS = 5_000;
@@ -251,9 +253,13 @@ async function readResponseHead(response: Response): Promise<string> {
 export async function fetchArtistPortrait(
   browseId: string,
   fetchImpl: typeof fetch,
-  timeoutMs = DEFAULT_PORTRAIT_TIMEOUT_MS
+  timeoutMs = DEFAULT_PORTRAIT_TIMEOUT_MS,
+  directUrl?: string
 ): Promise<ArtistPortrait> {
-  const url = `https://music.apple.com/us/artist/${encodeURIComponent(browseId)}`;
+  const url =
+    directUrl && directUrl.startsWith("https://music.apple.com/us/artist/")
+      ? directUrl
+      : `https://music.apple.com/us/artist/${encodeURIComponent(browseId)}`;
   try {
     const response = await fetchImpl(url, {
       signal: AbortSignal.timeout(timeoutMs),
@@ -291,9 +297,10 @@ export async function fetchArtistPortraits(
     return portraits;
   }
 
-  const fetchImpl = options?.fetchImpl ?? fetch;
+  const fetchImpl = options?.fetchImpl ?? upstreamFetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_PORTRAIT_TIMEOUT_MS;
   const cache = options?.cache;
+  const artistUrls = options?.artistUrls;
   const idsToFetch: string[] = [];
 
   for (const artistId of validUniqueIds) {
@@ -323,7 +330,12 @@ export async function fetchArtistPortraits(
       if (artistId === undefined) {
         return;
       }
-      const portrait = await fetchArtistPortrait(artistId, fetchImpl, timeoutMs);
+      const portrait = await fetchArtistPortrait(
+        artistId,
+        fetchImpl,
+        timeoutMs,
+        artistUrls?.get(artistId)
+      );
       if (portrait.kind === "photo") {
         portraits.set(artistId, portrait);
         cache?.set(artistId, portrait);
