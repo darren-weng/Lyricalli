@@ -1,5 +1,5 @@
-import type { Request, Response } from "express";
 import { isValidAlbumBrowseId, type AlbumDetail } from "../api/album";
+import type { RenderableResponse, RouteRequest } from "./search";
 
 export type AlbumViewState =
   | { kind: "album"; album: AlbumDetail }
@@ -13,8 +13,8 @@ export interface AlbumHandlerDeps {
 
 export function createAlbumHandler(
   deps: AlbumHandlerDeps
-): (req: Request, res: Response) => Promise<void> {
-  return async (req: Request, res: Response): Promise<void> => {
+): (req: RouteRequest, res: RenderableResponse) => Promise<void> {
+  return async (req: RouteRequest, res: RenderableResponse): Promise<void> => {
     const rawBrowseId: unknown = req.params.browseId;
     const browseId = typeof rawBrowseId === "string" ? rawBrowseId : "";
     if (!isValidAlbumBrowseId(browseId)) {

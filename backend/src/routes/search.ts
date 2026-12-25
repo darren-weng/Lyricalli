@@ -1,5 +1,14 @@
-import type { Request, Response } from "express";
 import type { SearchResults } from "../api/search";
+
+export interface RouteRequest {
+  params: Record<string, string | string[] | undefined>;
+}
+
+export interface RenderableResponse {
+  status(code: number): {
+    render(view: string, locals: object): void;
+  };
+}
 
 export type SearchViewState =
   | { kind: "browse"; results: SearchResults }
@@ -21,8 +30,8 @@ function hasNoResults(results: SearchResults): boolean {
 
 export function createSearchHandler(
   deps: SearchHandlerDeps
-): (req: Request, res: Response) => Promise<void> {
-  return async (_req: Request, res: Response): Promise<void> => {
+): (req: RouteRequest, res: RenderableResponse) => Promise<void> {
+  return async (_req: RouteRequest, res: RenderableResponse): Promise<void> => {
     try {
       const results = await deps.getBrowseSnapshot();
       const state: SearchViewState = hasNoResults(results)

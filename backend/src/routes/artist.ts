@@ -1,5 +1,5 @@
-import type { Request, Response } from "express";
 import { isValidArtistBrowseId, type ArtistDetail } from "../api/artist";
+import type { RenderableResponse, RouteRequest } from "./search";
 
 export type ArtistViewState =
   | { kind: "artist"; artist: ArtistDetail }
@@ -13,8 +13,8 @@ export interface ArtistHandlerDeps {
 
 export function createArtistHandler(
   deps: ArtistHandlerDeps
-): (req: Request, res: Response) => Promise<void> {
-  return async (req: Request, res: Response): Promise<void> => {
+): (req: RouteRequest, res: RenderableResponse) => Promise<void> {
+  return async (req: RouteRequest, res: RenderableResponse): Promise<void> => {
     const rawBrowseId: unknown = req.params.browseId;
     const browseId = typeof rawBrowseId === "string" ? rawBrowseId : "";
     if (!isValidArtistBrowseId(browseId)) {

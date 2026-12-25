@@ -9,7 +9,7 @@
     "start:prod": "node dist/app.js",
     "dev": "tsx watch backend/src/app.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test backend/src/api/*.test.ts backend/src/routes/*.test.ts"
+    "test": "tsx --test backend/src/app.test.ts backend/src/api/*.test.ts backend/src/routes/*.test.ts"
   },
   "author": "",
   "license": "ISC",
