@@ -18,6 +18,7 @@ backend/src/api/lastfm.js
 # developer environment
 node_modules
 dist
+.cache
 .vscode/settings.json
 /.vscode
 pnpm-lock.yaml

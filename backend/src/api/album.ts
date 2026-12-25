@@ -5,6 +5,7 @@ import {
   readRequiredString,
   upgradeThumbnailUrl,
 } from "./search";
+import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
 
 export interface AlbumTrack {
   trackNumber: number;
@@ -29,6 +30,24 @@ export interface AlbumDetail {
 
 const YEAR_RE = /\b(\d{4})\b/;
 const ALBUM_TIMEOUT_MS = 15_000;
+const ALBUM_CACHE_TTL_MS = 60 * 60 * 1000;
+
+function isAlbumDetail(value: unknown): value is AlbumDetail {
+  return (
+    isRecord(value) &&
+    typeof value.browseId === "string" &&
+    typeof value.title === "string" &&
+    Array.isArray(value.tracks)
+  );
+}
+
+const defaultAlbumCache = createTtlCache<AlbumDetail>({
+  defaultTtlMs: ALBUM_CACHE_TTL_MS,
+  maxEntries: 200,
+  filePath: getDefaultCacheFile("albums.json"),
+  validate: isAlbumDetail,
+  flushDebounceMs: 0,
+});
 
 export function isValidAlbumBrowseId(value: string): boolean {
   return isValidAppleId(value);
@@ -158,15 +177,17 @@ export async function getAlbum(browseId: string): Promise<AlbumDetail> {
   if (!isValidAlbumBrowseId(browseId)) {
     throw new Error(`Invalid album browseId: ${browseId}`);
   }
-  const url = `https://itunes.apple.com/lookup?id=${encodeURIComponent(browseId)}&entity=song&country=us`;
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(ALBUM_TIMEOUT_MS),
+  return defaultAlbumCache.getOrLoad(browseId, async () => {
+    const url = `https://itunes.apple.com/lookup?id=${encodeURIComponent(browseId)}&entity=song&country=us`;
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(ALBUM_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      throw new Error(
+        `Apple Music album request failed with HTTP ${response.status}`
+      );
+    }
+    const parsed: unknown = await response.json();
+    return parseAlbumDetail(parsed);
   });
-  if (!response.ok) {
-    throw new Error(
-      `Apple Music album request failed with HTTP ${response.status}`
-    );
-  }
-  const parsed: unknown = await response.json();
-  return parseAlbumDetail(parsed);
 }

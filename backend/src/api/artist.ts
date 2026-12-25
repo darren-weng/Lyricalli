@@ -1,5 +1,6 @@
 import {
   DEFAULT_PORTRAIT_TIMEOUT_MS,
+  defaultPortraitCache,
   fetchArtistPortrait,
   type ArtistPortrait,
 } from "./artist-portrait";
@@ -10,6 +11,7 @@ import {
   readRequiredString,
   upgradeThumbnailUrl,
 } from "./search";
+import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
 
 export type ArtistImage =
   | ArtistPortrait
@@ -37,7 +39,27 @@ export interface ArtistDeps {
 }
 
 const DEFAULT_LOOKUP_TIMEOUT_MS = 15_000;
+const ARTIST_CACHE_TTL_MS = 60 * 60 * 1000;
 const DEDUPE_WINDOW_MS = 18 * 30 * 24 * 60 * 60 * 1000;
+
+type ArtistDiscography = Omit<ArtistDetail, "image">;
+
+function isArtistDiscography(value: unknown): value is ArtistDiscography {
+  return (
+    isRecord(value) &&
+    typeof value.browseId === "string" &&
+    typeof value.name === "string" &&
+    Array.isArray(value.albums)
+  );
+}
+
+const defaultDiscographyCache = createTtlCache<ArtistDiscography>({
+  defaultTtlMs: ARTIST_CACHE_TTL_MS,
+  maxEntries: 200,
+  filePath: getDefaultCacheFile("artists.json"),
+  validate: isArtistDiscography,
+  flushDebounceMs: 0,
+});
 const YEAR_RE = /\b(\d{4})\b/;
 // iTunes lookup returns collectionType "Album" on singles, EPs, and instrumental editions too, so filter by title suffix.
 const SINGLE_OR_EP_TITLE_RE = /(\s-\s(Single|EP)|\sEP(?:\s*\([^)]*\))?)$/i;
@@ -296,14 +318,39 @@ export async function getArtist(
     throw new Error(`Invalid artist browseId: ${browseId}`);
   }
 
+  const useCache = deps?.fetchImpl === undefined;
   const fetchImpl = deps?.fetchImpl ?? fetch;
   const lookupTimeoutMs = deps?.lookupTimeoutMs ?? DEFAULT_LOOKUP_TIMEOUT_MS;
   const portraitTimeoutMs =
     deps?.portraitTimeoutMs ?? DEFAULT_PORTRAIT_TIMEOUT_MS;
 
+  const loadDiscography = () =>
+    fetchArtistDiscography(browseId, fetchImpl, lookupTimeoutMs);
+
+  const loadPortrait = async (): Promise<ArtistPortrait> => {
+    if (useCache) {
+      const cached = defaultPortraitCache.get(browseId);
+      if (cached !== undefined) {
+        return cached;
+      }
+    }
+    const portrait = await fetchArtistPortrait(
+      browseId,
+      fetchImpl,
+      portraitTimeoutMs
+    );
+    if (useCache && portrait.kind === "photo") {
+      defaultPortraitCache.set(browseId, portrait);
+      defaultPortraitCache.flushSync();
+    }
+    return portrait;
+  };
+
   const [discography, portrait] = await Promise.all([
-    fetchArtistDiscography(browseId, fetchImpl, lookupTimeoutMs),
-    fetchArtistPortrait(browseId, fetchImpl, portraitTimeoutMs),
+    useCache
+      ? defaultDiscographyCache.getOrLoad(browseId, loadDiscography)
+      : loadDiscography(),
+    loadPortrait(),
   ]);
 
   let image: ArtistImage = portrait;

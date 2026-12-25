@@ -1,4 +1,9 @@
-import { fetchArtistPortraits, type ArtistPortrait } from "./artist-portrait";
+import {
+  defaultPortraitCache,
+  fetchArtistPortraits,
+  type ArtistPortrait,
+} from "./artist-portrait";
+import { getDefaultCacheFile } from "./ttl-cache";
 import {
   createVocalFilter,
   type AlbumCandidate,
@@ -47,6 +52,7 @@ const BROWSE_TIMEOUT_MS = 15_000;
 const defaultVocalFilter = createVocalFilter({
   concurrency: 12,
   spacingMs: 0,
+  persistPath: getDefaultCacheFile("vocal-verdicts.json"),
 });
 
 const APPLE_ID_RE = /^\d+$/;
@@ -366,7 +372,9 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
       for (const id of artistIds) {
         earlyPortraitIds.add(id);
       }
-      earlyPortraitsPromise = fetchArtistPortraits(artistIds);
+      earlyPortraitsPromise = fetchArtistPortraits(artistIds, {
+        cache: defaultPortraitCache,
+      });
     },
   });
 
@@ -376,7 +384,9 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
   const [earlyPortraits, remainingPortraits] = await Promise.all([
     earlyPortraitsPromise ?? Promise.resolve(new Map()),
     remainingArtistIds.length > 0
-      ? fetchArtistPortraits(remainingArtistIds)
+      ? fetchArtistPortraits(remainingArtistIds, {
+          cache: defaultPortraitCache,
+        })
       : Promise.resolve(new Map()),
   ]);
   const portraits = new Map<

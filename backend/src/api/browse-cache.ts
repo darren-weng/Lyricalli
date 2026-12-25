@@ -1,8 +1,10 @@
 import type { SearchResults } from "./search";
+import { createTtlCache } from "./ttl-cache";
 
 export interface BrowseCacheOptions {
   ttlMs?: number;
   now?: () => number;
+  filePath?: string | null;
 }
 
 export interface BrowseCache {
@@ -12,34 +14,36 @@ export interface BrowseCache {
 
 const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000;
 
+function isSearchResults(value: unknown): value is SearchResults {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "songs" in value &&
+    Array.isArray(value.songs) &&
+    "albums" in value &&
+    Array.isArray(value.albums) &&
+    "artists" in value &&
+    Array.isArray(value.artists)
+  );
+}
+
 export function createBrowseCache(
   loadBrowse: () => Promise<SearchResults>,
   options: BrowseCacheOptions = {}
 ): BrowseCache {
   const ttlMs = Math.max(0, options.ttlMs ?? DEFAULT_TTL_MS);
-  const now = options.now ?? Date.now;
-  let entry: { results: SearchResults; expiresAt: number } | null = null;
-  let inFlight: Promise<SearchResults> | null = null;
+  const cache = createTtlCache<SearchResults>({
+    defaultTtlMs: ttlMs,
+    maxEntries: 1,
+    now: options.now,
+    filePath: options.filePath ?? null,
+    validate: isSearchResults,
+    flushDebounceMs: 0,
+  });
 
   function loadOnce(): Promise<SearchResults> {
-    if (entry !== null && now() < entry.expiresAt) {
-      return Promise.resolve(entry.results);
-    }
-    if (inFlight !== null) {
-      return inFlight;
-    }
-    inFlight = loadBrowse().then(
-      (results) => {
-        entry = { results, expiresAt: now() + ttlMs };
-        inFlight = null;
-        return results;
-      },
-      (error: unknown) => {
-        inFlight = null;
-        throw error;
-      }
-    );
-    return inFlight;
+    return cache.getOrLoad("browse", loadBrowse, ttlMs);
   }
 
   function warm(): void {

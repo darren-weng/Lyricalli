@@ -4,6 +4,7 @@ import {
   searchLrclib,
   type LrclibSearchResult,
 } from "./lrclib";
+import { createTtlCache } from "./ttl-cache";
 
 export type VocalStatus =
   | { kind: "vocal" }
@@ -30,6 +31,7 @@ export interface VocalFilterDeps {
   sleep?: (ms: number) => Promise<void>;
   spacingMs?: number;
   concurrency?: number;
+  persistPath?: string | null;
 }
 
 export interface BrowseCatalogInput {
@@ -38,11 +40,6 @@ export interface BrowseCatalogInput {
   limit: number;
   resolveAlbumGenres?: () => Promise<ReadonlyMap<string, string>>;
   onGuaranteedArtists?: (artistIds: readonly string[]) => void;
-}
-
-interface CachedVerdict {
-  status: Exclude<VocalStatus, { kind: "error" }>;
-  expiresAt: number;
 }
 
 const DEFAULT_VERDICT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -127,6 +124,25 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+type CacheableVocalStatus = Exclude<VocalStatus, { kind: "error" }>;
+
+function isCacheableVocalStatus(value: unknown): value is CacheableVocalStatus {
+  if (typeof value !== "object" || value === null || !("kind" in value)) {
+    return false;
+  }
+  return (
+    value.kind === "vocal" ||
+    value.kind === "instrumental" ||
+    value.kind === "missing"
+  );
+}
+
+function songIdentityKey(candidate: SongCandidate): string {
+  const title = normalizeText(candidate.card.title);
+  const artist = normalizeText(candidate.card.artist);
+  return `songkey:${artist}::${title}`;
+}
+
 export function createVocalFilter(deps?: VocalFilterDeps) {
   const search = deps?.search ?? searchLrclib;
   const now = deps?.now ?? Date.now;
@@ -140,28 +156,35 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
       ? Math.max(1, Math.trunc(rawConcurrency))
       : 1;
 
-  const cache = new Map<string, CachedVerdict>();
+  const cache = createTtlCache<CacheableVocalStatus>({
+    defaultTtlMs: verdictTtlMs,
+    maxEntries: 2_000,
+    now,
+    filePath: deps?.persistPath ?? null,
+    validate: isCacheableVocalStatus,
+    flushDebounceMs: 50,
+  });
 
   function readCached(key: string): VocalStatus | null {
-    const entry = cache.get(key);
-    if (!entry) {
-      return null;
-    }
-    if (now() >= entry.expiresAt) {
-      cache.delete(key);
-      return null;
-    }
-    return entry.status;
+    return cache.get(key) ?? null;
+  }
+
+  function readSongCached(candidate: SongCandidate): VocalStatus | null {
+    return (
+      cache.get(`song:${candidate.card.id}`) ??
+      cache.get(songIdentityKey(candidate)) ??
+      null
+    );
   }
 
   function writeCached(key: string, status: VocalStatus): void {
     switch (status.kind) {
       case "vocal":
       case "instrumental":
-        cache.set(key, { status, expiresAt: now() + verdictTtlMs });
+        cache.set(key, status, verdictTtlMs);
         return;
       case "missing":
-        cache.set(key, { status, expiresAt: now() + missingTtlMs });
+        cache.set(key, status, missingTtlMs);
         return;
       case "error":
         return;
@@ -170,6 +193,11 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
         return _exhaustive;
       }
     }
+  }
+
+  function writeSongCached(candidate: SongCandidate, status: VocalStatus): void {
+    writeCached(`song:${candidate.card.id}`, status);
+    writeCached(songIdentityKey(candidate), status);
   }
 
   async function filterBrowseCatalog({
@@ -353,7 +381,7 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
           nextDispatch < songs.length &&
           keptSongs.length + pendingKept < safeLimit
         ) {
-          const cached = readCached(`song:${songs[nextDispatch].card.id}`);
+          const cached = readSongCached(songs[nextDispatch]);
           if (cached === null) {
             break;
           }
@@ -385,8 +413,7 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
         ) {
           const idx = nextDispatch;
           const candidate = songs[idx];
-          const cacheKey = `song:${candidate.card.id}`;
-          const cached = readCached(cacheKey);
+          const cached = readSongCached(candidate);
           if (cached !== null) {
             songStatuses[idx] = cached;
             if (cached.kind === "vocal" || cached.kind === "error") {
@@ -406,7 +433,7 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
             classifySongVocalStatus,
             `song ${candidate.card.id}`
           ).then((status) => {
-            writeCached(cacheKey, status);
+            writeSongCached(candidate, status);
             songStatuses[idx] = status;
             if (status.kind === "vocal" || status.kind === "error") {
               pendingKept += 1;
@@ -584,6 +611,7 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
       }
     }
 
+    cache.flushSync();
     return {
       songs: keptSongs,
       albums: keptAlbums,

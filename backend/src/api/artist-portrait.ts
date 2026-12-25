@@ -1,3 +1,5 @@
+import { createTtlCache, getDefaultCacheFile, type TtlCache } from "./ttl-cache";
+
 export type ArtistPortrait =
   | { kind: "photo"; url: string; fallbackUrl: string }
   | { kind: "none" };
@@ -8,12 +10,31 @@ export interface FetchArtistPortraitsOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   concurrency?: number;
+  cache?: TtlCache<ArtistPhotoPortrait>;
 }
 
 export const DEFAULT_PORTRAIT_TIMEOUT_MS = 5_000;
 const DEFAULT_PORTRAIT_CONCURRENCY = 10;
+const DEFAULT_PORTRAIT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PORTRAIT_HEAD_BYTES = 128 * 1024;
 const HEAD_CLOSE_RE = /<\/head\s*>/i;
+
+function isArtistPhotoPortrait(value: unknown): value is ArtistPhotoPortrait {
+  return (
+    isRecord(value) &&
+    value.kind === "photo" &&
+    typeof value.url === "string" &&
+    typeof value.fallbackUrl === "string"
+  );
+}
+
+export const defaultPortraitCache = createTtlCache<ArtistPhotoPortrait>({
+  defaultTtlMs: DEFAULT_PORTRAIT_CACHE_TTL_MS,
+  maxEntries: 500,
+  filePath: getDefaultCacheFile("artist-portraits.json"),
+  validate: isArtistPhotoPortrait,
+  flushDebounceMs: 50,
+});
 
 const APPLE_ID_RE = /^\d+$/;
 const APPLE_ARTWORK_HOST_RE = /^is\d+-ssl\.mzstatic\.com$/i;
@@ -272,27 +293,45 @@ export async function fetchArtistPortraits(
 
   const fetchImpl = options?.fetchImpl ?? fetch;
   const timeoutMs = options?.timeoutMs ?? DEFAULT_PORTRAIT_TIMEOUT_MS;
+  const cache = options?.cache;
+  const idsToFetch: string[] = [];
+
+  for (const artistId of validUniqueIds) {
+    const cached = cache?.get(artistId);
+    if (cached !== undefined) {
+      portraits.set(artistId, cached);
+    } else {
+      idsToFetch.push(artistId);
+    }
+  }
+
+  if (idsToFetch.length === 0) {
+    return portraits;
+  }
+
   const workerCount = Math.min(
     clampConcurrency(options?.concurrency),
-    validUniqueIds.length
+    idsToFetch.length
   );
   let nextIndex = 0;
 
   async function runWorker(): Promise<void> {
-    while (nextIndex < validUniqueIds.length) {
+    while (nextIndex < idsToFetch.length) {
       const currentIndex = nextIndex;
       nextIndex += 1;
-      const artistId = validUniqueIds[currentIndex];
+      const artistId = idsToFetch[currentIndex];
       if (artistId === undefined) {
         return;
       }
       const portrait = await fetchArtistPortrait(artistId, fetchImpl, timeoutMs);
       if (portrait.kind === "photo") {
         portraits.set(artistId, portrait);
+        cache?.set(artistId, portrait);
       }
     }
   }
 
   await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  cache?.flushSync();
   return portraits;
 }

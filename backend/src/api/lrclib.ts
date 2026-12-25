@@ -1,4 +1,52 @@
 import { runYtMusicScript } from "./ytmusic-runner";
+import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
+
+const DEFAULT_MEDIA_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function normalizeTrackKey(track: string): string {
+  return track.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function isMusicData(value: unknown): value is MusicData {
+  return (
+    Array.isArray(value) &&
+    value.length === 6 &&
+    typeof value[0] === "string" &&
+    typeof value[1] === "string" &&
+    typeof value[2] === "string" &&
+    typeof value[3] === "number" &&
+    Number.isFinite(value[3]) &&
+    typeof value[4] === "string" &&
+    typeof value[5] === "string"
+  );
+}
+
+function isSongData(value: unknown): value is SongData {
+  return (
+    isRecord(value) &&
+    typeof value.youtubeUrl === "string" &&
+    typeof value.thumbnailUrl === "string" &&
+    isRecord(value.lyrics) &&
+    (value.lyrics.kind === "synced" || value.lyrics.kind === "unsynced") &&
+    Array.isArray(value.lyrics.lines)
+  );
+}
+
+const defaultMusicDataCache = createTtlCache<MusicData>({
+  defaultTtlMs: DEFAULT_MEDIA_CACHE_TTL_MS,
+  maxEntries: 500,
+  filePath: getDefaultCacheFile("ytmusic.json"),
+  validate: isMusicData,
+  flushDebounceMs: 0,
+});
+
+const defaultLyricsCache = createTtlCache<SongData>({
+  defaultTtlMs: DEFAULT_MEDIA_CACHE_TTL_MS,
+  maxEntries: 200,
+  filePath: getDefaultCacheFile("lyrics.json"),
+  validate: isSongData,
+  flushDebounceMs: 0,
+});
 
 const HIRAGANA_RE = /[\u3040-\u309F]/;
 
@@ -260,103 +308,109 @@ export async function searchLrclib(
 }
 
 export async function getMusicData(track: string): Promise<MusicData> {
-  const stdout = await runYtMusicScript(["song", track], { timeoutMs: 10_000 });
-  const parsed: unknown = JSON.parse(stdout);
-  return parseMusicData(parsed);
+  const key = normalizeTrackKey(track);
+  return defaultMusicDataCache.getOrLoad(key, async () => {
+    const stdout = await runYtMusicScript(["song", track], { timeoutMs: 10_000 });
+    const parsed: unknown = JSON.parse(stdout);
+    return parseMusicData(parsed);
+  });
 }
 
 // returns synced and unsynced lyrics + youtube link
 export async function getLyrics(track: string): Promise<SongData> {
-  /** INDEXES OF MUSIC DATA
-   * 0: title
-   * 1: artist
-   * 2: album
-   * 3: duration (seconds)
-   * 4: youtubeId
-   * 5: thumbnailUrl
-   */
+  const key = normalizeTrackKey(track);
+  return defaultLyricsCache.getOrLoad(key, async () => {
+    /** INDEXES OF MUSIC DATA
+     * 0: title
+     * 1: artist
+     * 2: album
+     * 3: duration (seconds)
+     * 4: youtubeId
+     * 5: thumbnailUrl
+     */
 
-  const musicData = await getMusicData(track);
+    const musicData = await getMusicData(track);
 
-  const url =
-    rootUrl +
-    "get?track_name=" +
-    encodeURIComponent(musicData[0]) +
-    "&artist_name=" +
-    encodeURIComponent(musicData[1]) +
-    "&album_name=" +
-    encodeURIComponent(musicData[2]) +
-    "&duration=" +
-    musicData[3];
+    const url =
+      rootUrl +
+      "get?track_name=" +
+      encodeURIComponent(musicData[0]) +
+      "&artist_name=" +
+      encodeURIComponent(musicData[1]) +
+      "&album_name=" +
+      encodeURIComponent(musicData[2]) +
+      "&duration=" +
+      musicData[3];
 
-  console.log(url);
+    console.log(url);
 
-  const response = await fetch(url, buildFetchOptions());
-  if (!response.ok) {
-    if (response.status === 429) {
+    const response = await fetch(url, buildFetchOptions());
+    if (!response.ok) {
+      if (response.status === 429) {
+        throw new Error(
+          `LRCLIB rate limit exceeded (HTTP 429) for "${musicData[0]}" by "${musicData[1]}"`
+        );
+      }
       throw new Error(
-        `LRCLIB rate limit exceeded (HTTP 429) for "${musicData[0]}" by "${musicData[1]}"`
+        `LRCLIB request failed with HTTP ${response.status} ${response.statusText}`
       );
     }
-    throw new Error(
-      `LRCLIB request failed with HTTP ${response.status} ${response.statusText}`
-    );
-  }
 
-  const rawJson: unknown = await response.json();
-  const payload = parseLrclibPayload(rawJson);
+    const rawJson: unknown = await response.json();
+    const payload = parseLrclibPayload(rawJson);
 
-  const syncedLines = payload.syncedLyrics
-    ? parseSyncedLyrics(payload.syncedLyrics)
-    : [];
+    const syncedLines = payload.syncedLyrics
+      ? parseSyncedLyrics(payload.syncedLyrics)
+      : [];
 
-  let lyrics: LyricsContent | null = null;
-  if (syncedLines.length > 0) {
-    const transliterated = await transliterateLines(
-      syncedLines.map((line) => line.text)
-    );
-    const lines: SyncedLyricLine[] = [];
-    for (let i = 0; i < syncedLines.length; i++) {
-      const text = transliterated[i];
-      if (text !== "") {
-        lines.push({ time: syncedLines[i].time, text });
+    let lyrics: LyricsContent | null = null;
+    if (syncedLines.length > 0) {
+      const transliterated = await transliterateLines(
+        syncedLines.map((line) => line.text)
+      );
+      const lines: SyncedLyricLine[] = [];
+      for (let i = 0; i < syncedLines.length; i++) {
+        const text = transliterated[i];
+        if (text !== "") {
+          lines.push({ time: syncedLines[i].time, text });
+        }
+      }
+      if (lines.length > 0) {
+        lyrics = { kind: "synced", lines };
       }
     }
-    if (lines.length > 0) {
-      lyrics = { kind: "synced", lines };
+
+    if (lyrics === null) {
+      const plainLines = payload.plainLyrics
+        ? parsePlainLyrics(payload.plainLyrics)
+        : [];
+      const transliterated = await transliterateLines(
+        plainLines.map((line) => line.text)
+      );
+      const lines: UnsyncedLyricLine[] = transliterated
+        .filter((text) => text !== "")
+        .map((text) => ({ time: null, text }));
+      lyrics = { kind: "unsynced", lines };
     }
-  }
 
-  if (lyrics === null) {
-    const plainLines = payload.plainLyrics
-      ? parsePlainLyrics(payload.plainLyrics)
-      : [];
-    const transliterated = await transliterateLines(
-      plainLines.map((line) => line.text)
-    );
-    const lines: UnsyncedLyricLine[] = transliterated
-      .filter((text) => text !== "")
-      .map((text) => ({ time: null, text }));
-    lyrics = { kind: "unsynced", lines };
-  }
-
-  return {
-    youtubeUrl:
-      "https://www.youtube.com/embed/" +
-      musicData[4] +
-      "?enablejsapi=1&controls=0&disablekb=1&rel=0",
-    thumbnailUrl: musicData[5],
-    lyrics,
-    ...(payload.trackName !== undefined ? { trackName: payload.trackName } : {}),
-    ...(payload.artistName !== undefined
-      ? { artistName: payload.artistName }
-      : {}),
-    ...(payload.albumName !== undefined ? { albumName: payload.albumName } : {}),
-    ...(payload.duration !== undefined ? { duration: payload.duration } : {}),
-    ...(payload.instrumental !== undefined
-      ? { instrumental: payload.instrumental }
-      : {}),
-  };
+    return {
+      youtubeUrl:
+        "https://www.youtube.com/embed/" +
+        musicData[4] +
+        "?enablejsapi=1&controls=0&disablekb=1&rel=0",
+      thumbnailUrl: musicData[5],
+      lyrics,
+      ...(payload.trackName !== undefined ? { trackName: payload.trackName } : {}),
+      ...(payload.artistName !== undefined
+        ? { artistName: payload.artistName }
+        : {}),
+      ...(payload.albumName !== undefined ? { albumName: payload.albumName } : {}),
+      ...(payload.duration !== undefined ? { duration: payload.duration } : {}),
+      ...(payload.instrumental !== undefined
+        ? { instrumental: payload.instrumental }
+        : {}),
+    };
+  });
 }
 
 async function transliterateLines(texts: string[]): Promise<string[]> {

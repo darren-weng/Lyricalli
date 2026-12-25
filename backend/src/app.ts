@@ -4,6 +4,7 @@ import fs from "fs";
 import { getLyrics } from "./api/lrclib";
 import { browseCatalog } from "./api/search";
 import { createBrowseCache } from "./api/browse-cache";
+import { getDefaultCacheFile } from "./api/ttl-cache";
 import { getAlbum } from "./api/album";
 import { getArtist } from "./api/artist";
 import { createAlbumHandler } from "./routes/album";
@@ -38,7 +39,9 @@ function findFrontendDir(): string {
 
 const frontendSrcDir = findFrontendDir();
 const htmlDir = path.join(frontendSrcDir, "html");
-const browseCache = createBrowseCache(() => browseCatalog(25));
+const browseCache = createBrowseCache(() => browseCatalog(25), {
+  filePath: getDefaultCacheFile("browse.json"),
+});
 
 // necessary to pull data from POST
 const urlencodedParser = express.urlencoded({ extended: false });
