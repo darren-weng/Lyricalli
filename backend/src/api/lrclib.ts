@@ -1,9 +1,44 @@
-import Kuroshiro from "kuroshiro";
-import KuromojiAnalyzer from "kuroshiro-analyzer-kuromoji";
-import unidecode from "unidecode";
 import { runYtMusicScript } from "./ytmusic-runner";
 
-const kuroshiro = new Kuroshiro();
+const HIRAGANA_RE = /[\u3040-\u309F]/;
+
+type UnidecodeFn = (input: string) => string;
+type KuroshiroInstance = {
+  init(analyzer: unknown): Promise<void>;
+  convert(str: string, options?: { mode?: "spaced"; to?: "romaji" }): Promise<string>;
+};
+
+let kuroshiroPromise: Promise<KuroshiroInstance> | null = null;
+let unidecodeFn: UnidecodeFn | null = null;
+
+async function getUnidecode(): Promise<UnidecodeFn> {
+  if (unidecodeFn !== null) return unidecodeFn;
+  const mod = await import("unidecode");
+  const fn: unknown = typeof mod === "function" ? mod : mod.default;
+  if (typeof fn !== "function") {
+    throw new Error("Failed to load unidecode");
+  }
+  unidecodeFn = fn as UnidecodeFn;
+  return unidecodeFn;
+}
+
+async function getKuroshiro(): Promise<KuroshiroInstance> {
+  if (kuroshiroPromise !== null) return kuroshiroPromise;
+  kuroshiroPromise = (async () => {
+    const [{ default: Kuroshiro }, { default: KuromojiAnalyzer }] =
+      await Promise.all([
+        import("kuroshiro"),
+        import("kuroshiro-analyzer-kuromoji"),
+      ]);
+    const instance = new Kuroshiro();
+    await instance.init(new KuromojiAnalyzer());
+    return instance;
+  })().catch((error: unknown) => {
+    kuroshiroPromise = null;
+    throw error;
+  });
+  return kuroshiroPromise;
+}
 
 export type MusicData = [
   title: string,
@@ -164,7 +199,6 @@ export function buildFetchOptions(): RequestInit {
 
 const rootUrl = "https://lrclib.net/api/";
 const DEFAULT_SEARCH_TIMEOUT_MS = 8_000;
-let kuroshiroInit = false;
 
 function parseLrclibSearchResult(raw: unknown): LrclibSearchResult | null {
   if (!isRecord(raw)) {
@@ -331,20 +365,21 @@ async function transliterateLines(texts: string[]): Promise<string[]> {
   }
 
   const joinedText = texts.join("\n");
-  if (Kuroshiro.Util.hasHiragana(joinedText)) {
-    if (!kuroshiroInit) {
-      await kuroshiro.init(new KuromojiAnalyzer());
-      kuroshiroInit = true;
-    }
+  if (HIRAGANA_RE.test(joinedText)) {
     return transliterateJapanese(texts);
   }
 
+  const unidecode = await getUnidecode();
   return texts.map((text) => unidecode(text).replace(/\s+/g, " ").trim());
 }
 
 export async function transliterateJapanese(
   array: string[]
 ): Promise<string[]> {
+  const [kuroshiro, unidecode] = await Promise.all([
+    getKuroshiro(),
+    getUnidecode(),
+  ]);
   const transliteratedArr: string[] = [];
 
   for (const item of array) {

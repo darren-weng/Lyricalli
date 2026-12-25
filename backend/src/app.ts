@@ -1,6 +1,4 @@
-import "dotenv/config";
 import express, { Request, Response } from "express";
-import bodyParser from "body-parser";
 import path from "path";
 import fs from "fs";
 import { getLyrics } from "./api/lrclib";
@@ -11,6 +9,15 @@ import { getArtist } from "./api/artist";
 import { createAlbumHandler } from "./routes/album";
 import { createArtistHandler } from "./routes/artist";
 import { createSearchHandler } from "./routes/search";
+
+function loadEnvIfPresent(): void {
+  const envPath = path.resolve(process.cwd(), ".env");
+  if (fs.existsSync(envPath)) {
+    process.loadEnvFile(envPath);
+  }
+}
+
+loadEnvIfPresent();
 
 const app = express();
 const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
@@ -34,10 +41,11 @@ const htmlDir = path.join(frontendSrcDir, "html");
 const browseCache = createBrowseCache(() => browseCatalog(25));
 
 // necessary to pull data from POST
-const urlencodedParser = bodyParser.urlencoded({ extended: false });
+const urlencodedParser = express.urlencoded({ extended: false });
 
 app.use(express.static(frontendSrcDir));
 app.set("view engine", "ejs");
+app.enable("view cache");
 
 const searchHandler = createSearchHandler({
   getBrowseSnapshot: () => browseCache.getSnapshot(),
