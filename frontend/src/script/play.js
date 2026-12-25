@@ -50,6 +50,7 @@
   const charInput = document.getElementById("charInput");
   const searchInput = document.getElementById("search-input");
   const clearSearchBtn = document.getElementById("clear-search");
+  const searchForm = searchInput ? searchInput.closest(".search-form") : null;
   const audioPlayer = document.getElementById("audio-player");
   const restartBtn = document.getElementById("restartBtn");
 
@@ -282,7 +283,8 @@
 
   function isSearchControlFocused() {
     return Boolean(
-      (searchInput && document.activeElement === searchInput) ||
+      (searchForm && searchForm.contains(document.activeElement)) ||
+        (searchInput && document.activeElement === searchInput) ||
         (clearSearchBtn && document.activeElement === clearSearchBtn)
     );
   }

@@ -7,8 +7,10 @@ import { createBrowseCache } from "./api/browse-cache";
 import { getDefaultCacheFile } from "./api/ttl-cache";
 import { getAlbum } from "./api/album";
 import { getArtist } from "./api/artist";
+import { getSuggestions } from "./api/suggest";
 import { createAlbumHandler } from "./routes/album";
 import { createArtistHandler } from "./routes/artist";
+import { createSuggestHandler } from "./routes/suggest";
 import {
   createSearchHandler,
   type RenderableResponse,
@@ -242,10 +244,22 @@ const artistHandler = createArtistHandler({
   viewPath: path.join(htmlDir, "artist-page"),
 });
 
+const suggestHandler = createSuggestHandler({
+  getSuggestions,
+});
+
 function extractPathname(rawUrl: string | undefined): string {
   const value = rawUrl ?? "/";
   const queryIndex = value.indexOf("?");
   return queryIndex === -1 ? value : value.slice(0, queryIndex);
+}
+
+function extractQueryParam(rawUrl: string | undefined, key: string): string {
+  try {
+    return new URL(rawUrl ?? "/", "http://localhost").searchParams.get(key) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function handleRequest(req: IncomingMessage, res: ServerResponse): void {
@@ -255,6 +269,12 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
   if (method === "GET" || method === "HEAD") {
     if (pathname === "/" || pathname === "/search") {
       void searchHandler({ params: {} }, createResponseAdapter(req, res));
+      return;
+    }
+
+    if (pathname === "/api/suggest") {
+      const q = extractQueryParam(req.url, "q");
+      void suggestHandler({ method, params: { q } }, res);
       return;
     }
 

@@ -49,6 +49,35 @@ test("node:http app server serves static assets with Cache-Control, blocks path 
   const badArtistSlashRes = await fetch(`${base}/artist/INVALID_ID/`);
   assert.equal(badArtistSlashRes.status, 400);
 
+  const suggestShortRes = await fetch(`${base}/api/suggest?q=a`);
+  assert.equal(suggestShortRes.status, 200);
+  assert.equal(
+    suggestShortRes.headers.get("content-type"),
+    "application/json; charset=utf-8"
+  );
+  assert.equal(suggestShortRes.headers.get("cache-control"), "private, max-age=300");
+  assert.deepEqual(await suggestShortRes.json(), {
+    query: "a",
+    artists: [],
+    albums: [],
+    songs: [],
+    degraded: false,
+  });
+
+  const headSuggestShortRes = await fetch(`${base}/api/suggest?q=a`, {
+    method: "HEAD",
+  });
+  assert.equal(headSuggestShortRes.status, 200);
+  assert.equal(
+    headSuggestShortRes.headers.get("content-type"),
+    "application/json; charset=utf-8"
+  );
+  assert.equal(
+    headSuggestShortRes.headers.get("cache-control"),
+    "private, max-age=300"
+  );
+  assert.equal((await headSuggestShortRes.text()).length, 0);
+
   const notFoundRes = await fetch(`${base}/does-not-exist`);
   assert.equal(notFoundRes.status, 404);
 });

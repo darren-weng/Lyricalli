@@ -63,25 +63,25 @@ const defaultDiscographyCache = createTtlCache<ArtistDiscography>({
 });
 const YEAR_RE = /\b(\d{4})\b/;
 // iTunes lookup returns collectionType "Album" on singles, EPs, and instrumental editions too, so filter by title suffix.
-const SINGLE_OR_EP_TITLE_RE = /(\s-\s(Single|EP)|\sEP(?:\s*\([^)]*\))?)$/i;
-const INSTRUMENTAL_EDITION_TITLE_RE =
+export const SINGLE_OR_EP_TITLE_RE = /(\s-\s(Single|EP)|\sEP(?:\s*\([^)]*\))?)$/i;
+export const INSTRUMENTAL_EDITION_TITLE_RE =
   /(?:\s*[\[(]\s*instrumentals?(?:\s+(?:edition|version))?\s*[\])]|\s-\s*instrumentals?(?:\s+(?:edition|version))?)$/i;
 const COLLECTORS_EDITION_SUFFIX_RE = /\s+collector(?:'s|s)?\s+edition\.?$/i;
 const TRAILING_PAREN_OR_BRACKET_RE = /\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])$/;
 const DISTINCT_EDITION_MARKER_RE =
   /\b(?:vol\.?|volume|pt\.?|part|act|live|acoustic|remix(?:es)?|unplugged|commentary|demos?|taylor's\s+version)\b/i;
-const VIDEO_VERSION_SUFFIX_RE = /\s*[\[(]\s*video\s+version\s*[\])]$/i;
+export const VIDEO_VERSION_SUFFIX_RE = /\s*[\[(]\s*video\s+version\s*[\])]$/i;
 
 export function isValidArtistBrowseId(value: string): boolean {
   return isValidAppleId(value);
 }
 
-function normalizeYear(raw: string): string | null {
+export function normalizeYear(raw: string): string | null {
   const match = YEAR_RE.exec(raw.trim());
   return match?.[1] ?? null;
 }
 
-function readNumericId(value: unknown): string | null {
+export function readNumericId(value: unknown): string | null {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
     return String(value);
   }
@@ -92,13 +92,13 @@ function readNumericId(value: unknown): string | null {
   return null;
 }
 
-function readTrackCount(value: unknown): number {
+export function readTrackCount(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0
     ? value
     : 0;
 }
 
-function parseReleaseTimestamp(raw: string): number {
+export function parseReleaseTimestamp(raw: string): number {
   if (raw === "") return Number.NEGATIVE_INFINITY;
   const parsed = Date.parse(raw);
   return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
@@ -112,7 +112,7 @@ function normalizeAlbumTitleKey(title: string): string {
     .toLowerCase();
 }
 
-function normalizeBaseTitleKey(title: string): string {
+export function normalizeBaseTitleKey(title: string): string {
   let key = normalizeAlbumTitleKey(title);
   while (true) {
     const withoutCollectors = key
@@ -133,7 +133,7 @@ function normalizeBaseTitleKey(title: string): string {
   return key;
 }
 
-interface AlbumCandidate {
+export interface AlbumCandidate {
   album: ArtistAlbum;
   isVideoVersion: boolean;
   isExplicit: boolean;
@@ -146,7 +146,7 @@ interface AlbumCluster {
   winner: AlbumCandidate;
 }
 
-function shouldReplaceAlbum(
+export function shouldReplaceAlbum(
   existing: AlbumCandidate,
   next: AlbumCandidate
 ): boolean {
