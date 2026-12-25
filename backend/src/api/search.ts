@@ -52,7 +52,7 @@ const MAX_FETCH_LIMIT = 100;
 const MIN_FETCH_LIMIT = 50;
 const BROWSE_TIMEOUT_MS = 15_000;
 const defaultVocalFilter = createVocalFilter({
-  concurrency: 12,
+  concurrency: 25,
   spacingMs: 0,
   probeSongFast: probeSongVocalViaGet,
   persistPath: getDefaultCacheFile("vocal-verdicts.json"),
@@ -392,9 +392,9 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
     }
   }
   const earlyPortraitIds = new Set<string>();
-  let earlyPortraitsPromise: Promise<
-    Map<string, Extract<ArtistPortrait, { kind: "photo" }>>
-  > | null = null;
+  const earlyPortraitPromises: Array<
+    Promise<Map<string, Extract<ArtistPortrait, { kind: "photo" }>>>
+  > = [];
 
   const catalog = await defaultVocalFilter.filterBrowseCatalog({
     songs,
@@ -403,32 +403,41 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
     resolveAlbumGenres: () =>
       fetchAlbumPrimaryGenres(albums.map((entry) => entry.card.browseId)),
     onGuaranteedArtists: (artistIds) => {
-      for (const id of artistIds) {
+      const freshIds = artistIds.filter((id) => !earlyPortraitIds.has(id));
+      if (freshIds.length === 0) return;
+      for (const id of freshIds) {
         earlyPortraitIds.add(id);
       }
-      earlyPortraitsPromise = fetchArtistPortraits(artistIds, {
-        cache: defaultPortraitCache,
-        artistUrls,
-      });
+      earlyPortraitPromises.push(
+        fetchArtistPortraits(freshIds, {
+          cache: defaultPortraitCache,
+          artistUrls,
+        })
+      );
     },
   });
 
   const remainingArtistIds = catalog.artists
     .map((artist) => artist.browseId)
     .filter((id) => !earlyPortraitIds.has(id));
-  const [earlyPortraits, remainingPortraits] = await Promise.all([
-    earlyPortraitsPromise ?? Promise.resolve(new Map()),
+  const portraitMaps = await Promise.all([
+    ...earlyPortraitPromises,
     remainingArtistIds.length > 0
       ? fetchArtistPortraits(remainingArtistIds, {
           cache: defaultPortraitCache,
           artistUrls,
         })
-      : Promise.resolve(new Map()),
+      : Promise.resolve(new Map<string, Extract<ArtistPortrait, { kind: "photo" }>>()),
   ]);
   const portraits = new Map<
     string,
     Extract<ArtistPortrait, { kind: "photo" }>
-  >([...earlyPortraits, ...remainingPortraits]);
+  >();
+  for (const map of portraitMaps) {
+    for (const [id, portrait] of map) {
+      portraits.set(id, portrait);
+    }
+  }
 
   return {
     ...catalog,

@@ -262,6 +262,25 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
       return guaranteed;
     }
 
+    let resolvedAlbumsReady: readonly AlbumCandidate[] | null = null;
+    const emittedGuaranteed = new Set<string>();
+
+    function emitGuaranteedArtists(candidates: readonly AlbumCandidate[]): void {
+      if (!onGuaranteedArtists) {
+        return;
+      }
+      const fresh: string[] = [];
+      for (const id of collectGuaranteedArtistIds(candidates)) {
+        if (!emittedGuaranteed.has(id)) {
+          emittedGuaranteed.add(id);
+          fresh.push(id);
+        }
+      }
+      if (fresh.length > 0) {
+        onGuaranteedArtists(fresh);
+      }
+    }
+
     const resolvedAlbumsPromise: Promise<readonly AlbumCandidate[]> = genreMapPromise
       ? genreMapPromise.then((genreMap) => {
           const resolved = albums.map((entry) => ({
@@ -269,21 +288,15 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
             primaryGenreName:
               genreMap.get(entry.card.browseId) ?? entry.primaryGenreName,
           }));
-          if (onGuaranteedArtists) {
-            const earlyIds = collectGuaranteedArtistIds(resolved);
-            if (earlyIds.length > 0) {
-              onGuaranteedArtists(earlyIds);
-            }
-          }
+          resolvedAlbumsReady = resolved;
+          emitGuaranteedArtists(resolved);
           return resolved;
         })
       : Promise.resolve(albums);
 
-    if (!genreMapPromise && onGuaranteedArtists) {
-      const earlyIds = collectGuaranteedArtistIds(albums);
-      if (earlyIds.length > 0) {
-        onGuaranteedArtists(earlyIds);
-      }
+    if (!genreMapPromise) {
+      resolvedAlbumsReady = albums;
+      emitGuaranteedArtists(albums);
     }
 
     async function probe(
@@ -366,7 +379,11 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
             pendingKept -= 1;
             keptSongs.push(candidate.card);
             if (candidate.artistId !== "") {
+              const wasNew = !provenVocalArtistIds.has(candidate.artistId);
               provenVocalArtistIds.add(candidate.artistId);
+              if (wasNew && resolvedAlbumsReady !== null) {
+                emitGuaranteedArtists(resolvedAlbumsReady);
+              }
             }
           } else if (status.kind === "error") {
             pendingKept -= 1;

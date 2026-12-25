@@ -16,7 +16,7 @@ export interface FetchArtistPortraitsOptions {
 }
 
 export const DEFAULT_PORTRAIT_TIMEOUT_MS = 5_000;
-const DEFAULT_PORTRAIT_CONCURRENCY = 10;
+const DEFAULT_PORTRAIT_CONCURRENCY = 25;
 const DEFAULT_PORTRAIT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PORTRAIT_HEAD_BYTES = 128 * 1024;
 const HEAD_CLOSE_RE = /<\/head\s*>/i;
