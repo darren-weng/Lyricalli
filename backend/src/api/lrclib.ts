@@ -267,6 +267,34 @@ function parseLrclibSearchResult(raw: unknown): LrclibSearchResult | null {
   };
 }
 
+export async function probeSongVocalViaGet(
+  params: { trackName: string; artistName: string },
+  options?: { timeoutMs?: number; fetchImpl?: typeof fetch }
+): Promise<"vocal" | "unknown"> {
+  const query = `track_name=${encodeURIComponent(params.trackName)}&artist_name=${encodeURIComponent(params.artistName)}`;
+  const url = `${rootUrl}get?${query}`;
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
+
+  const response = await fetchImpl(url, {
+    ...buildFetchOptions(),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (response.status === 429) {
+    throw new LrclibRateLimitError();
+  }
+  if (!response.ok) {
+    return "unknown";
+  }
+
+  const rawJson: unknown = await response.json();
+  const parsed = parseLrclibSearchResult(rawJson);
+  if (parsed !== null && !parsed.instrumental && parsed.hasLyrics) {
+    return "vocal";
+  }
+  return "unknown";
+}
+
 export async function searchLrclib(
   params: { trackName: string; artistName: string } | { q: string },
   options?: { timeoutMs?: number; fetchImpl?: typeof fetch }

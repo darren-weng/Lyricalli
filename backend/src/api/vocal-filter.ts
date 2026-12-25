@@ -1,6 +1,7 @@
 import type { AlbumCard, ArtistCard, SearchResults, SongCard } from "./search";
 import {
   LrclibRateLimitError,
+  probeSongVocalViaGet,
   searchLrclib,
   type LrclibSearchResult,
 } from "./lrclib";
@@ -25,6 +26,7 @@ export interface AlbumCandidate {
 
 export interface VocalFilterDeps {
   search?: typeof searchLrclib;
+  probeSongFast?: typeof probeSongVocalViaGet;
   now?: () => number;
   verdictTtlMs?: number;
   missingTtlMs?: number;
@@ -145,6 +147,7 @@ function songIdentityKey(candidate: SongCandidate): string {
 
 export function createVocalFilter(deps?: VocalFilterDeps) {
   const search = deps?.search ?? searchLrclib;
+  const probeSongFast = deps?.probeSongFast;
   const now = deps?.now ?? Date.now;
   const verdictTtlMs = deps?.verdictTtlMs ?? DEFAULT_VERDICT_TTL_MS;
   const missingTtlMs = deps?.missingTtlMs ?? DEFAULT_MISSING_TTL_MS;
@@ -425,14 +428,40 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
 
           nextDispatch += 1;
           inFlight += 1;
-          void probe(
-            {
-              trackName: candidate.card.title,
-              artistName: candidate.card.artist,
-            },
-            classifySongVocalStatus,
-            `song ${candidate.card.id}`
-          ).then((status) => {
+          void (async (): Promise<VocalStatus> => {
+            if (probeSongFast && !rateLimited) {
+              try {
+                const fastVerdict = await probeSongFast({
+                  trackName: candidate.card.title,
+                  artistName: candidate.card.artist,
+                });
+                if (fastVerdict === "vocal") {
+                  return { kind: "vocal" };
+                }
+              } catch (error: unknown) {
+                if (error instanceof LrclibRateLimitError) {
+                  rateLimited = true;
+                  console.warn(
+                    `LRCLIB rate limit hit during browse filter (song ${candidate.card.id}):`,
+                    error.message
+                  );
+                  return { kind: "error" };
+                }
+                console.warn(
+                  `LRCLIB fast probe failed (song ${candidate.card.id}); falling back to search:`,
+                  error
+                );
+              }
+            }
+            return probe(
+              {
+                trackName: candidate.card.title,
+                artistName: candidate.card.artist,
+              },
+              classifySongVocalStatus,
+              `song ${candidate.card.id}`
+            );
+          })().then((status) => {
             writeSongCached(candidate, status);
             songStatuses[idx] = status;
             if (status.kind === "vocal" || status.kind === "error") {

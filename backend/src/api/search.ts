@@ -3,6 +3,7 @@ import {
   fetchArtistPortraits,
   type ArtistPortrait,
 } from "./artist-portrait";
+import { probeSongVocalViaGet } from "./lrclib";
 import { getDefaultCacheFile } from "./ttl-cache";
 import {
   createVocalFilter,
@@ -52,6 +53,7 @@ const BROWSE_TIMEOUT_MS = 15_000;
 const defaultVocalFilter = createVocalFilter({
   concurrency: 12,
   spacingMs: 0,
+  probeSongFast: probeSongVocalViaGet,
   persistPath: getDefaultCacheFile("vocal-verdicts.json"),
 });
 

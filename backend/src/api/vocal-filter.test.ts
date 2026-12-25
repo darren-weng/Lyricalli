@@ -657,3 +657,47 @@ test("filterBrowseCatalog reports only guaranteed in-shelf artists before LRCLIB
     ["31", "32"]
   );
 });
+
+test("filterBrowseCatalog uses probeSongFast before search, falls back on unknown, and trips 429 breaker", async () => {
+  const fastCalls: string[] = [];
+  const searchCalls: string[] = [];
+
+  const filter = createVocalFilter({
+    concurrency: 1,
+    spacingMs: 0,
+    probeSongFast: async ({ trackName }) => {
+      fastCalls.push(trackName);
+      if (trackName === "Fast Hit") return "vocal";
+      if (trackName === "Rate Limited") throw new LrclibRateLimitError();
+      return "unknown";
+    },
+    search: async (params) => {
+      if ("trackName" in params) {
+        searchCalls.push(params.trackName);
+        if (params.trackName === "Fallback Inst") {
+          return makeLrclibRows(params.artistName, 0, 1);
+        }
+        return makeLrclibRows(params.artistName, 1, 0);
+      }
+      return [];
+    },
+  });
+
+  const result = await filter.filterBrowseCatalog({
+    limit: 3,
+    songs: [
+      makeSong("1", "Fast Hit", "A1", "10"),
+      makeSong("2", "Fallback Inst", "A2", "11"),
+      makeSong("3", "Rate Limited", "A3", "12"),
+      makeSong("4", "Skipped After 429", "A4", "13"),
+    ],
+    albums: [],
+  });
+
+  assert.deepEqual(
+    result.songs.map((s) => s.id),
+    ["1", "3", "4"]
+  );
+  assert.deepEqual(fastCalls, ["Fast Hit", "Fallback Inst", "Rate Limited"]);
+  assert.deepEqual(searchCalls, ["Fallback Inst"]);
+});
