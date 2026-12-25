@@ -1,0 +1,123 @@
+<%
+  function initialsFor(label) {
+    const cleaned = String(label || "").trim().replace(/\s+/g, " ");
+    if (!cleaned) return "?";
+    const words = cleaned.split(" ");
+    if (words.length >= 2) {
+      const first = Array.from(words[0])[0] || "";
+      const second = Array.from(words[1])[0] || "";
+      return (first + second).toUpperCase();
+    }
+    return Array.from(words[0]).slice(0, 2).join("").toUpperCase();
+  }
+
+  function fallbackToneClass(label) {
+    const text = String(label || "");
+    let sum = 0;
+    for (const ch of text) {
+      sum += ch.codePointAt(0) || 0;
+    }
+    return "art-tone-" + (sum % 6);
+  }
+-%>
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/style/style.css" />
+    <link rel="stylesheet" href="/style/search-header.css" />
+    <link rel="stylesheet" href="/style/artist-page.css" />
+    <script src="/script/search-header.js" defer></script>
+    <script src="/script/search-page.js" defer></script>
+    <title>Lyricalli | <%= state.kind === "artist" ? state.artist.name : "Artist" %></title>
+  </head>
+  <body class="artist-page">
+<%- include("partials/search-header", { brandHref: "/" }) %>
+
+    <main class="artist-main">
+      <% if (state.kind === "invalid") { %>
+        <section class="status-panel" role="alert" aria-labelledby="status-heading">
+          <h1 id="status-heading">Artist not found.</h1>
+          <p>That artist link is invalid. Head back to search to browse available artists.</p>
+          <a class="retry-btn" href="/">Back to search</a>
+        </section>
+      <% } else if (state.kind === "error") { %>
+        <section class="status-panel" role="alert" aria-labelledby="status-heading">
+          <h1 id="status-heading"><%= state.message %></h1>
+          <p>Apple Music did not return artist details in time. Try reloading in a moment.</p>
+          <a class="retry-btn" href="/">Back to search</a>
+        </section>
+      <% } else { %>
+        <%
+          const artist = state.artist;
+          const heroInitials = initialsFor(artist.name);
+          const heroToneClass = fallbackToneClass(artist.name);
+          const heroWrapClass = artist.image.kind === "photo" ? "art-wrap is-photo" : "art-wrap";
+        %>
+        <section class="artist-hero">
+          <div class="artist-avatar">
+            <div class="<%= heroWrapClass %>">
+              <% if (artist.image.kind === "none") { %>
+                <div class="art-fallback <%= heroToneClass %>" aria-hidden="true"><%= heroInitials %></div>
+              <% } else { %>
+                <img
+                  src="<%= artist.image.url %>"
+                  data-fallback-src="<%= artist.image.fallbackUrl %>"
+                  alt=""
+                  decoding="async"
+                />
+                <div class="art-fallback <%= heroToneClass %> is-hidden" aria-hidden="true"><%= heroInitials %></div>
+              <% } %>
+            </div>
+          </div>
+          <div class="artist-hero-meta">
+            <span class="artist-type">Artist</span>
+            <h1 class="artist-name"><%= artist.name %></h1>
+          </div>
+        </section>
+
+        <section class="albums-section" aria-labelledby="albums-heading">
+          <h2 id="albums-heading" class="albums-heading">Albums</h2>
+          <% if (artist.albums.length === 0) { %>
+            <div class="status-panel albums-empty">
+              <p>No full-length albums listed.</p>
+              <a class="retry-btn" href="/">Back to search</a>
+            </div>
+          <% } else { %>
+            <div class="album-grid">
+              <% for (const album of artist.albums) { %>
+                <%
+                  const albumInitials = initialsFor(album.title);
+                  const albumToneClass = fallbackToneClass(album.title);
+                %>
+                <a class="album-card" href="/album/<%= encodeURIComponent(album.browseId) %>">
+                  <div class="art-wrap">
+                    <% if (album.thumbnailUrl) { %>
+                      <img
+                        src="<%= album.thumbnailUrl %>"
+                        data-fallback-src="<%= album.fallbackThumbnailUrl %>"
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                      />
+                      <div class="art-fallback <%= albumToneClass %> is-hidden" aria-hidden="true"><%= albumInitials %></div>
+                    <% } else { %>
+                      <div class="art-fallback <%= albumToneClass %>" aria-hidden="true"><%= albumInitials %></div>
+                    <% } %>
+                  </div>
+                  <div class="album-card-meta">
+                    <span class="album-card-title"><%= album.title %></span>
+                    <% if (album.year) { %>
+                      <span class="album-card-year"><%= album.year %></span>
+                    <% } %>
+                  </div>
+                </a>
+              <% } %>
+            </div>
+          <% } %>
+        </section>
+      <% } %>
+    </main>
+  </body>
+</html>

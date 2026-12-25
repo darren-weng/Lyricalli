@@ -1,0 +1,262 @@
+export type ArtistPortrait =
+  | { kind: "photo"; url: string; fallbackUrl: string }
+  | { kind: "none" };
+
+export type ArtistPhotoPortrait = Extract<ArtistPortrait, { kind: "photo" }>;
+
+export interface FetchArtistPortraitsOptions {
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  concurrency?: number;
+}
+
+export const DEFAULT_PORTRAIT_TIMEOUT_MS = 5_000;
+const DEFAULT_PORTRAIT_CONCURRENCY = 4;
+
+const APPLE_ID_RE = /^\d+$/;
+const APPLE_ARTWORK_HOST_RE = /^is\d+-ssl\.mzstatic\.com$/i;
+const APPLE_IMAGE_SEGMENT_RE = /\/(\d+)x(\d+)([a-z]*)\.(jpg|png|webp)$/i;
+const JSON_LD_SCRIPT_RE =
+  /<script\b[^>]*\btype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json')[^>]*>([\s\S]*?)<\/script>/gi;
+const META_TAG_RE = /<meta\b[^>]*>/gi;
+const HTML_ATTR_RE =
+  /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+const PORTRAIT_META_PROPERTIES = new Set(["og:image", "og:image:secure_url"]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+interface ParsedArtworkCandidate {
+  url: URL;
+  isSquareNonCw: boolean;
+}
+
+function parseArtworkCandidate(rawUrl: string): ParsedArtworkCandidate | null {
+  const trimmed = rawUrl.trim();
+  if (trimmed === "") return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "https:") return null;
+  if (!APPLE_ARTWORK_HOST_RE.test(parsed.hostname)) return null;
+
+  const match = APPLE_IMAGE_SEGMENT_RE.exec(parsed.pathname);
+  if (!match) return null;
+
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (width <= 0 || height <= 0) return null;
+
+  const flags = (match[3] ?? "").toLowerCase();
+  parsed.search = "";
+  parsed.hash = "";
+  return {
+    url: parsed,
+    isSquareNonCw: width === height && !flags.includes("cw"),
+  };
+}
+
+function rewriteArtworkSegment(base: URL, segment: string): string {
+  const rewritten = new URL(base.toString());
+  rewritten.pathname = rewritten.pathname.replace(
+    APPLE_IMAGE_SEGMENT_RE,
+    segment
+  );
+  rewritten.search = "";
+  rewritten.hash = "";
+  return rewritten.toString();
+}
+
+function collectImageStringsFromValue(value: unknown, out: string[]): void {
+  if (typeof value === "string") {
+    out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item === "string") {
+        out.push(item);
+      } else if (isRecord(item) && typeof item.url === "string") {
+        out.push(item.url);
+      }
+    }
+    return;
+  }
+  if (isRecord(value) && typeof value.url === "string") {
+    out.push(value.url);
+  }
+}
+
+function extractJsonLdImageUrls(html: string): string[] {
+  const urls: string[] = [];
+  JSON_LD_SCRIPT_RE.lastIndex = 0;
+
+  let scriptMatch: RegExpExecArray | null;
+  while ((scriptMatch = JSON_LD_SCRIPT_RE.exec(html)) !== null) {
+    const body = scriptMatch[1]?.trim() ?? "";
+    if (body === "") continue;
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      continue;
+    }
+
+    const entries = Array.isArray(parsed) ? parsed : [parsed];
+    for (const entry of entries) {
+      if (isRecord(entry) && "image" in entry) {
+        collectImageStringsFromValue(entry.image, urls);
+      }
+    }
+  }
+
+  return urls;
+}
+
+function parseTagAttributes(tag: string): Map<string, string> {
+  const attrs = new Map<string, string>();
+  HTML_ATTR_RE.lastIndex = 0;
+
+  let attrMatch: RegExpExecArray | null;
+  while ((attrMatch = HTML_ATTR_RE.exec(tag)) !== null) {
+    const name = attrMatch[1]?.toLowerCase();
+    const value = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "";
+    if (name) {
+      attrs.set(name, value);
+    }
+  }
+
+  return attrs;
+}
+
+function extractMetaImageUrls(html: string): string[] {
+  const urls: string[] = [];
+  META_TAG_RE.lastIndex = 0;
+
+  let metaMatch: RegExpExecArray | null;
+  while ((metaMatch = META_TAG_RE.exec(html)) !== null) {
+    const attrs = parseTagAttributes(metaMatch[0]);
+    const property = attrs.get("property")?.toLowerCase();
+    const name = attrs.get("name")?.toLowerCase();
+    if (
+      (property && PORTRAIT_META_PROPERTIES.has(property)) ||
+      name === "twitter:image"
+    ) {
+      const content = attrs.get("content");
+      if (content) {
+        urls.push(content);
+      }
+    }
+  }
+
+  return urls;
+}
+
+export function parseArtistPortrait(html: string): ArtistPortrait {
+  const jsonLdCandidates: ParsedArtworkCandidate[] = [];
+  for (const rawUrl of extractJsonLdImageUrls(html)) {
+    const parsed = parseArtworkCandidate(rawUrl);
+    if (parsed !== null) {
+      jsonLdCandidates.push(parsed);
+    }
+  }
+
+  const metaCandidates: ParsedArtworkCandidate[] = [];
+  for (const rawUrl of extractMetaImageUrls(html)) {
+    const parsed = parseArtworkCandidate(rawUrl);
+    if (parsed !== null) {
+      metaCandidates.push(parsed);
+    }
+  }
+
+  const primaryCandidate = jsonLdCandidates[0] ?? metaCandidates[0];
+  if (!primaryCandidate) {
+    return { kind: "none" };
+  }
+
+  // Raw Apple Music og:image uses 1200x630cw.png, which masks a small circle inside white padding.
+  const url = rewriteArtworkSegment(primaryCandidate.url, "/544x544cc.jpg");
+  const squareJsonLd = jsonLdCandidates.find((entry) => entry.isSquareNonCw);
+  const fallbackUrl = squareJsonLd
+    ? squareJsonLd.url.toString()
+    : rewriteArtworkSegment(primaryCandidate.url, "/544x544bb.jpg");
+
+  return { kind: "photo", url, fallbackUrl };
+}
+
+export async function fetchArtistPortrait(
+  browseId: string,
+  fetchImpl: typeof fetch,
+  timeoutMs = DEFAULT_PORTRAIT_TIMEOUT_MS
+): Promise<ArtistPortrait> {
+  const url = `https://music.apple.com/us/artist/${encodeURIComponent(browseId)}`;
+  try {
+    const response = await fetchImpl(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) {
+      return { kind: "none" };
+    }
+    const html = await response.text();
+    return parseArtistPortrait(html);
+  } catch {
+    return { kind: "none" };
+  }
+}
+
+function clampConcurrency(concurrency?: number): number {
+  if (concurrency === undefined || !Number.isFinite(concurrency)) {
+    return DEFAULT_PORTRAIT_CONCURRENCY;
+  }
+  return Math.max(1, Math.trunc(concurrency));
+}
+
+export async function fetchArtistPortraits(
+  artistIds: readonly string[],
+  options?: FetchArtistPortraitsOptions
+): Promise<Map<string, ArtistPhotoPortrait>> {
+  const portraits = new Map<string, ArtistPhotoPortrait>();
+  const validUniqueIds = Array.from(
+    new Set(
+      artistIds
+        .map((id) => id.trim())
+        .filter((id) => APPLE_ID_RE.test(id))
+    )
+  );
+  if (validUniqueIds.length === 0) {
+    return portraits;
+  }
+
+  const fetchImpl = options?.fetchImpl ?? fetch;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_PORTRAIT_TIMEOUT_MS;
+  const workerCount = Math.min(
+    clampConcurrency(options?.concurrency),
+    validUniqueIds.length
+  );
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    while (nextIndex < validUniqueIds.length) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+      const artistId = validUniqueIds[currentIndex];
+      if (artistId === undefined) {
+        return;
+      }
+      const portrait = await fetchArtistPortrait(artistId, fetchImpl, timeoutMs);
+      if (portrait.kind === "photo") {
+        portraits.set(artistId, portrait);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return portraits;
+}

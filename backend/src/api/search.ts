@@ -1,3 +1,4 @@
+import { fetchArtistPortraits, type ArtistPortrait } from "./artist-portrait";
 import {
   createVocalFilter,
   type AlbumCandidate,
@@ -315,6 +316,23 @@ async function fetchAppleJson(url: string): Promise<unknown> {
   return response.json();
 }
 
+export function applyArtistPortraits(
+  artists: readonly ArtistCard[],
+  portraits: ReadonlyMap<string, Extract<ArtistPortrait, { kind: "photo" }>>
+): ArtistCard[] {
+  return artists.map((artist) => {
+    const portrait = portraits.get(artist.browseId);
+    if (!portrait) {
+      return artist;
+    }
+    return {
+      ...artist,
+      thumbnailUrl: portrait.url,
+      fallbackThumbnailUrl: portrait.fallbackUrl,
+    };
+  });
+}
+
 export async function browseCatalog(limit?: number): Promise<SearchResults> {
   const safeLimit = clampLimit(limit);
   const fetchLimit = Math.min(
@@ -337,9 +355,16 @@ export async function browseCatalog(limit?: number): Promise<SearchResults> {
     ...entry,
     primaryGenreName: genreMap.get(entry.card.browseId) ?? "",
   }));
-  return defaultVocalFilter.filterBrowseCatalog({
+  const catalog = await defaultVocalFilter.filterBrowseCatalog({
     songs,
     albums: enrichedAlbums,
     limit: safeLimit,
   });
+  const portraits = await fetchArtistPortraits(
+    catalog.artists.map((artist) => artist.browseId)
+  );
+  return {
+    ...catalog,
+    artists: applyArtistPortraits(catalog.artists, portraits),
+  };
 }

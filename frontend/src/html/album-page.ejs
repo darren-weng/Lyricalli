@@ -74,7 +74,7 @@
           <div class="album-hero-meta">
             <span class="album-type"><%= album.type %></span>
             <h1 class="album-title"><%= album.title %></h1>
-            <div class="album-meta-line"><% if (album.artist) { %><span class="album-meta-artist"><%= album.artist %></span><span class="album-meta-sep" aria-hidden="true">&bull;</span><% } %><% if (album.year) { %><span><%= album.year %></span><span class="album-meta-sep" aria-hidden="true">&bull;</span><% } %><span><%= songCount %> <%= songCount === 1 ? "song" : "songs" %></span></div>
+            <div class="album-meta-line"><% if (album.artist) { %><% if (album.artistId) { %><a class="album-meta-artist album-artist-link" href="/artist/<%= encodeURIComponent(album.artistId) %>"><%= album.artist %></a><% } else { %><span class="album-meta-artist"><%= album.artist %></span><% } %><span class="album-meta-sep" aria-hidden="true">&bull;</span><% } %><% if (album.year) { %><span><%= album.year %></span><span class="album-meta-sep" aria-hidden="true">&bull;</span><% } %><span><%= songCount %> <%= songCount === 1 ? "song" : "songs" %></span></div>
           </div>
         </section>
 

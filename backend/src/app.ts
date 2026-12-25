@@ -7,7 +7,9 @@ import { getLyrics } from "./api/lrclib";
 import { browseCatalog } from "./api/search";
 import { createBrowseCache } from "./api/browse-cache";
 import { getAlbum } from "./api/album";
+import { getArtist } from "./api/artist";
 import { createAlbumHandler } from "./routes/album";
+import { createArtistHandler } from "./routes/artist";
 import { createSearchHandler } from "./routes/search";
 
 const app = express();
@@ -47,8 +49,14 @@ const albumHandler = createAlbumHandler({
   viewPath: path.join(htmlDir, "album-page"),
 });
 
+const artistHandler = createArtistHandler({
+  getArtist,
+  viewPath: path.join(htmlDir, "artist-page"),
+});
+
 app.get("/", searchHandler);
 app.get("/album/:browseId", albumHandler);
+app.get("/artist/:browseId", artistHandler);
 
 interface PlayRequestBody {
   songName?: string;

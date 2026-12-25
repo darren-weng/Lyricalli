@@ -1,0 +1,327 @@
+import {
+  DEFAULT_PORTRAIT_TIMEOUT_MS,
+  fetchArtistPortrait,
+  type ArtistPortrait,
+} from "./artist-portrait";
+import {
+  isRecord,
+  isValidAppleId,
+  readOptionalString,
+  readRequiredString,
+  upgradeThumbnailUrl,
+} from "./search";
+
+export type ArtistImage =
+  | ArtistPortrait
+  | { kind: "albumCover"; url: string; fallbackUrl: string };
+
+export interface ArtistAlbum {
+  browseId: string;
+  title: string;
+  year: string | null;
+  thumbnailUrl: string;
+  fallbackThumbnailUrl: string;
+}
+
+export interface ArtistDetail {
+  browseId: string;
+  name: string;
+  image: ArtistImage;
+  albums: ArtistAlbum[];
+}
+
+export interface ArtistDeps {
+  fetchImpl?: typeof fetch;
+  lookupTimeoutMs?: number;
+  portraitTimeoutMs?: number;
+}
+
+const DEFAULT_LOOKUP_TIMEOUT_MS = 15_000;
+const DEDUPE_WINDOW_MS = 18 * 30 * 24 * 60 * 60 * 1000;
+const YEAR_RE = /\b(\d{4})\b/;
+// iTunes lookup returns collectionType "Album" on singles, EPs, and instrumental editions too, so filter by title suffix.
+const SINGLE_OR_EP_TITLE_RE = /(\s-\s(Single|EP)|\sEP(?:\s*\([^)]*\))?)$/i;
+const INSTRUMENTAL_EDITION_TITLE_RE =
+  /(?:\s*[\[(]\s*instrumentals?(?:\s+(?:edition|version))?\s*[\])]|\s-\s*instrumentals?(?:\s+(?:edition|version))?)$/i;
+const COLLECTORS_EDITION_SUFFIX_RE = /\s+collector(?:'s|s)?\s+edition\.?$/i;
+const TRAILING_PAREN_OR_BRACKET_RE = /\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])$/;
+const DISTINCT_EDITION_MARKER_RE =
+  /\b(?:vol\.?|volume|pt\.?|part|act|live|acoustic|remix(?:es)?|unplugged|commentary|demos?|taylor's\s+version)\b/i;
+const VIDEO_VERSION_SUFFIX_RE = /\s*[\[(]\s*video\s+version\s*[\])]$/i;
+
+export function isValidArtistBrowseId(value: string): boolean {
+  return isValidAppleId(value);
+}
+
+function normalizeYear(raw: string): string | null {
+  const match = YEAR_RE.exec(raw.trim());
+  return match?.[1] ?? null;
+}
+
+function readNumericId(value: unknown): string | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+    return String(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return isValidAppleId(trimmed) ? trimmed : null;
+  }
+  return null;
+}
+
+function readTrackCount(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0
+    ? value
+    : 0;
+}
+
+function parseReleaseTimestamp(raw: string): number {
+  if (raw === "") return Number.NEGATIVE_INFINITY;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+}
+
+function normalizeAlbumTitleKey(title: string): string {
+  return title
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[\u2018\u2019]/g, "'")
+    .toLowerCase();
+}
+
+function normalizeBaseTitleKey(title: string): string {
+  let key = normalizeAlbumTitleKey(title);
+  while (true) {
+    const withoutCollectors = key
+      .replace(COLLECTORS_EDITION_SUFFIX_RE, "")
+      .trim();
+    if (withoutCollectors !== key && withoutCollectors !== "") {
+      key = withoutCollectors;
+      continue;
+    }
+
+    const match = TRAILING_PAREN_OR_BRACKET_RE.exec(key);
+    if (!match) break;
+    const inner = (match[1] ?? match[2] ?? "").trim();
+    const prefix = key.slice(0, match.index).trim();
+    if (DISTINCT_EDITION_MARKER_RE.test(inner) || prefix === "") break;
+    key = prefix;
+  }
+  return key;
+}
+
+interface AlbumCandidate {
+  album: ArtistAlbum;
+  isVideoVersion: boolean;
+  isExplicit: boolean;
+  trackCount: number;
+  releaseTimestamp: number;
+}
+
+interface AlbumCluster {
+  latestTimestamp: number;
+  winner: AlbumCandidate;
+}
+
+function shouldReplaceAlbum(
+  existing: AlbumCandidate,
+  next: AlbumCandidate
+): boolean {
+  // Apple Music's (Video Version) includes kind: "music-video" entries in trackCount.
+  if (next.isVideoVersion !== existing.isVideoVersion) {
+    return !next.isVideoVersion;
+  }
+  if (next.isExplicit !== existing.isExplicit) {
+    return next.isExplicit;
+  }
+  if (next.trackCount !== existing.trackCount) {
+    return next.trackCount > existing.trackCount;
+  }
+  if (next.album.title.length !== existing.album.title.length) {
+    return next.album.title.length < existing.album.title.length;
+  }
+  return next.releaseTimestamp > existing.releaseTimestamp;
+}
+
+export function parseArtistDiscography(
+  raw: unknown,
+  requestedArtistId: string
+): Omit<ArtistDetail, "image"> {
+  if (!isRecord(raw) || !Array.isArray(raw.results)) {
+    throw new Error("Apple Music returned an unexpected artist payload");
+  }
+
+  let artistName: string | null = null;
+  const grouped = new Map<string, AlbumCandidate[]>();
+
+  for (const item of raw.results) {
+    if (!isRecord(item)) continue;
+
+    if (item.wrapperType === "artist") {
+      if (
+        artistName === null &&
+        readNumericId(item.artistId) === requestedArtistId
+      ) {
+        artistName = readRequiredString(item, "artistName");
+      }
+      continue;
+    }
+
+    if (item.wrapperType !== "collection") continue;
+    if (item.collectionType !== "Album") continue;
+    if (readNumericId(item.artistId) !== requestedArtistId) continue;
+
+    const browseId = readNumericId(item.collectionId);
+    const title = readRequiredString(item, "collectionName");
+    if (
+      !browseId ||
+      !title ||
+      SINGLE_OR_EP_TITLE_RE.test(title) ||
+      INSTRUMENTAL_EDITION_TITLE_RE.test(title)
+    ) {
+      continue;
+    }
+
+    const releaseDate = readOptionalString(item, "releaseDate");
+    const rawReleaseDate = releaseDate.ok ? releaseDate.value : "";
+    const year = normalizeYear(rawReleaseDate);
+    const artwork = readOptionalString(item, "artworkUrl100");
+    const rawThumb = artwork.ok ? artwork.value : "";
+
+    const candidate: AlbumCandidate = {
+      album: {
+        browseId,
+        title,
+        year,
+        thumbnailUrl: upgradeThumbnailUrl(rawThumb),
+        fallbackThumbnailUrl: rawThumb,
+      },
+      isVideoVersion: VIDEO_VERSION_SUFFIX_RE.test(title.trim()),
+      isExplicit: item.collectionExplicitness === "explicit",
+      trackCount: readTrackCount(item.trackCount),
+      releaseTimestamp: parseReleaseTimestamp(rawReleaseDate),
+    };
+
+    const baseKey = normalizeBaseTitleKey(title);
+    const group = grouped.get(baseKey);
+    if (group) {
+      group.push(candidate);
+    } else {
+      grouped.set(baseKey, [candidate]);
+    }
+  }
+
+  if (artistName === null) {
+    throw new Error("Apple Music returned an unexpected artist payload");
+  }
+
+  const winners: AlbumCandidate[] = [];
+  for (const candidates of grouped.values()) {
+    candidates.sort((a, b) => {
+      if (a.releaseTimestamp === b.releaseTimestamp) return 0;
+      return a.releaseTimestamp < b.releaseTimestamp ? -1 : 1;
+    });
+
+    const clusters: AlbumCluster[] = [];
+    for (const candidate of candidates) {
+      const previous: AlbumCluster | undefined = clusters[clusters.length - 1];
+      const sameUndated =
+        previous !== undefined &&
+        previous.latestTimestamp === Number.NEGATIVE_INFINITY &&
+        candidate.releaseTimestamp === Number.NEGATIVE_INFINITY;
+      const withinWindow =
+        previous !== undefined &&
+        Number.isFinite(previous.latestTimestamp) &&
+        Number.isFinite(candidate.releaseTimestamp) &&
+        Math.abs(candidate.releaseTimestamp - previous.latestTimestamp) <=
+          DEDUPE_WINDOW_MS;
+
+      if (previous !== undefined && (sameUndated || withinWindow)) {
+        previous.latestTimestamp = candidate.releaseTimestamp;
+        if (shouldReplaceAlbum(previous.winner, candidate)) {
+          previous.winner = candidate;
+        }
+      } else {
+        clusters.push({
+          latestTimestamp: candidate.releaseTimestamp,
+          winner: candidate,
+        });
+      }
+    }
+
+    for (const cluster of clusters) {
+      winners.push(cluster.winner);
+    }
+  }
+
+  const albums = winners
+    .sort((a, b) => {
+      if (a.releaseTimestamp !== b.releaseTimestamp) {
+        return b.releaseTimestamp - a.releaseTimestamp;
+      }
+      return a.album.title.localeCompare(b.album.title);
+    })
+    .map((entry) => entry.album);
+
+  return {
+    browseId: requestedArtistId,
+    name: artistName,
+    albums,
+  };
+}
+
+async function fetchArtistDiscography(
+  browseId: string,
+  fetchImpl: typeof fetch,
+  timeoutMs: number
+): Promise<Omit<ArtistDetail, "image">> {
+  const url = `https://itunes.apple.com/lookup?id=${encodeURIComponent(browseId)}&entity=album&limit=200&country=us`;
+  const response = await fetchImpl(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) {
+    throw new Error(
+      `Apple Music artist request failed with HTTP ${response.status}`
+    );
+  }
+  const parsed: unknown = await response.json();
+  return parseArtistDiscography(parsed, browseId);
+}
+
+export async function getArtist(
+  browseId: string,
+  deps?: ArtistDeps
+): Promise<ArtistDetail> {
+  if (!isValidArtistBrowseId(browseId)) {
+    throw new Error(`Invalid artist browseId: ${browseId}`);
+  }
+
+  const fetchImpl = deps?.fetchImpl ?? fetch;
+  const lookupTimeoutMs = deps?.lookupTimeoutMs ?? DEFAULT_LOOKUP_TIMEOUT_MS;
+  const portraitTimeoutMs =
+    deps?.portraitTimeoutMs ?? DEFAULT_PORTRAIT_TIMEOUT_MS;
+
+  const [discography, portrait] = await Promise.all([
+    fetchArtistDiscography(browseId, fetchImpl, lookupTimeoutMs),
+    fetchArtistPortrait(browseId, fetchImpl, portraitTimeoutMs),
+  ]);
+
+  let image: ArtistImage = portrait;
+  if (image.kind === "none") {
+    const newestWithArt = discography.albums.find(
+      (album) => album.thumbnailUrl !== ""
+    );
+    if (newestWithArt) {
+      image = {
+        kind: "albumCover",
+        url: newestWithArt.thumbnailUrl,
+        fallbackUrl: newestWithArt.fallbackThumbnailUrl,
+      };
+    }
+  }
+
+  return {
+    ...discography,
+    image,
+  };
+}

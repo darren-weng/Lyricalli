@@ -23,6 +23,7 @@ const SAMPLE_EP: AlbumDetail = {
   title: "Typical of Me",
   type: "EP",
   artist: "Laufey",
+  artistId: "1504424880",
   year: "2021",
   thumbnailUrl:
     "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ep/544x544bb.jpg",
@@ -120,7 +121,7 @@ test("GET /album/:browseId renders EP metadata, explicit badge, playable forms, 
   assert.match(html, /<h1 class="album-title">Typical of Me<\/h1>/);
   assert.match(
     html,
-    /<span class="album-meta-artist">Laufey<\/span><span class="album-meta-sep" aria-hidden="true">&bull;<\/span><span>2021<\/span><span class="album-meta-sep" aria-hidden="true">&bull;<\/span><span>3 songs<\/span>/
+    /<a class="album-meta-artist album-artist-link" href="\/artist\/1504424880">Laufey<\/a><span class="album-meta-sep" aria-hidden="true">&bull;<\/span><span>2021<\/span><span class="album-meta-sep" aria-hidden="true">&bull;<\/span><span>3 songs<\/span>/
   );
   assert.equal(html.includes("5:34"), false);
   assert.equal(html.includes("lyricalli-about"), false);
@@ -150,6 +151,7 @@ test("GET /album/:browseId renders Single singular count, omits missing metadata
     title: '<script>alert("title")</script>',
     type: "Single",
     artist: "",
+    artistId: null,
     year: null,
     thumbnailUrl: "",
     fallbackThumbnailUrl: "",
@@ -194,6 +196,22 @@ test("GET /album/:browseId renders Single singular count, omits missing metadata
   );
   assert.match(html, /<div class="art-fallback art-tone-\d+" aria-hidden="true">/);
   assert.equal(html.includes("is-hidden"), false);
+});
+
+test("GET /album/:browseId renders a plain span when artist name is present without artistId", async (t) => {
+  const baseUrl = await startAlbumServer(t, {
+    getAlbum: async () => ({
+      ...SAMPLE_EP,
+      artistId: null,
+    }),
+  });
+
+  const response = await fetch(`${baseUrl}/album/6842594048`);
+  const html = await response.text();
+
+  assert.equal(response.status, 200);
+  assert.match(html, /<span class="album-meta-artist">Laufey<\/span>/);
+  assert.equal(html.includes('href="/artist/'), false);
 });
 
 test("GET /album/:browseId returns HTTP 400 and skips getAlbum for invalid browseId", async (t) => {

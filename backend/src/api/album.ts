@@ -20,6 +20,7 @@ export interface AlbumDetail {
   title: string;
   type: string;
   artist: string;
+  artistId: string | null;
   year: string | null;
   thumbnailUrl: string;
   fallbackThumbnailUrl: string;
@@ -95,6 +96,7 @@ export function parseAlbumDetail(raw: unknown): AlbumDetail {
           browseId,
           title,
           artist: artist.ok ? artist.value : "",
+          artistId: readNumericId(item.artistId),
           year: releaseDate.ok ? normalizeYear(releaseDate.value) : null,
           thumbnailUrl: upgradeThumbnailUrl(rawThumb),
           fallbackThumbnailUrl: rawThumb,

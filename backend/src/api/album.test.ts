@@ -26,6 +26,7 @@ test("parseAlbumDetail parses iTunes lookup fixture, sorts multi-disc tracks, an
         collectionId: 1650319526,
         collectionName: "A Matter of Time",
         artistName: "Laufey",
+        artistId: 1504424880,
         releaseDate: "2026-04-12T07:00:00Z",
         artworkUrl100:
           "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/100x100bb.jpg",
@@ -71,6 +72,7 @@ test("parseAlbumDetail parses iTunes lookup fixture, sorts multi-disc tracks, an
     title: "A Matter of Time",
     type: "Album",
     artist: "Laufey",
+    artistId: "1504424880",
     year: "2026",
     thumbnailUrl:
       "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/544x544bb.jpg",
@@ -131,6 +133,7 @@ test("parseAlbumDetail accepts string collectionId, handles missing optional fie
     title: "Unreleased Archive",
     type: "Album",
     artist: "",
+    artistId: null,
     year: null,
     thumbnailUrl: "",
     fallbackThumbnailUrl: "",

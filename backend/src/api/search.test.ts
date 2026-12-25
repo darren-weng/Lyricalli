@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  applyArtistPortraits,
   fetchAlbumPrimaryGenres,
   isValidAppleId,
   parseAppleBrowsePayloads,
@@ -409,4 +410,55 @@ test("fetchAlbumPrimaryGenres fails open on non-OK HTTP responses and malformed 
     await fetchAlbumPrimaryGenres(["1001"], { fetchImpl: badJsonFetch }),
     new Map()
   );
+});
+
+test("applyArtistPortraits replaces artwork for matched artists and preserves album covers otherwise", () => {
+  const artists = [
+    {
+      browseId: "1524801260",
+      name: "Laufey",
+      thumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/l1/544x544bb.jpg",
+      fallbackThumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/l1/100x100bb.jpg",
+    },
+    {
+      browseId: "1306944019",
+      name: "Clairo",
+      thumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/c1/544x544bb.png",
+      fallbackThumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/c1/100x99bb.png",
+    },
+  ];
+  const portraits = new Map([
+    [
+      "1524801260",
+      {
+        kind: "photo" as const,
+        url: "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/p1/544x544cc.jpg",
+        fallbackUrl:
+          "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/p1/486x486bb.png",
+      },
+    ],
+  ]);
+
+  assert.deepEqual(applyArtistPortraits(artists, portraits), [
+    {
+      browseId: "1524801260",
+      name: "Laufey",
+      thumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/p1/544x544cc.jpg",
+      fallbackThumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/p1/486x486bb.png",
+    },
+    {
+      browseId: "1306944019",
+      name: "Clairo",
+      thumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/c1/544x544bb.png",
+      fallbackThumbnailUrl:
+        "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/c1/100x99bb.png",
+    },
+  ]);
 });
