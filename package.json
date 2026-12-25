@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "",
   "main": "dist/app.js",
+  "engines": {
+    "node": ">=20.12"
+  },
   "scripts": {
     "build": "tsc",
     "start": "tsx backend/src/app.ts",

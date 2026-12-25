@@ -212,7 +212,18 @@ function tryServeStatic(
     res.end();
     return true;
   }
-  fs.createReadStream(filePath).pipe(res);
+  const stream = fs.createReadStream(filePath);
+  stream.on("error", (error: unknown) => {
+    console.error("Static file read failed:", error);
+    if (!res.headersSent) {
+      res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    }
+    res.end();
+  });
+  res.on("close", () => {
+    stream.destroy();
+  });
+  stream.pipe(res);
   return true;
 }
 
@@ -248,7 +259,10 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
     }
 
     if (pathname.startsWith("/album/")) {
-      const segment = pathname.slice("/album/".length);
+      const rawSegment = pathname.slice("/album/".length);
+      const segment = rawSegment.endsWith("/")
+        ? rawSegment.slice(0, -1)
+        : rawSegment;
       if (segment !== "" && !segment.includes("/")) {
         let browseId = "";
         try {
@@ -262,7 +276,10 @@ function handleRequest(req: IncomingMessage, res: ServerResponse): void {
     }
 
     if (pathname.startsWith("/artist/")) {
-      const segment = pathname.slice("/artist/".length);
+      const rawSegment = pathname.slice("/artist/".length);
+      const segment = rawSegment.endsWith("/")
+        ? rawSegment.slice(0, -1)
+        : rawSegment;
       if (segment !== "" && !segment.includes("/")) {
         let browseId = "";
         try {

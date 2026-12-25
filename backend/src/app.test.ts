@@ -39,9 +39,15 @@ test("node:http app server serves static assets with Cache-Control, blocks path 
   assert.equal(badAlbumRes.status, 400);
   assert.match(await badAlbumRes.text(), /Album not found\./);
 
+  const badAlbumSlashRes = await fetch(`${base}/album/INVALID_ID/`);
+  assert.equal(badAlbumSlashRes.status, 400);
+
   const badArtistRes = await fetch(`${base}/artist/INVALID_ID`);
   assert.equal(badArtistRes.status, 400);
   assert.match(await badArtistRes.text(), /Artist not found\./);
+
+  const badArtistSlashRes = await fetch(`${base}/artist/INVALID_ID/`);
+  assert.equal(badArtistSlashRes.status, 400);
 
   const notFoundRes = await fetch(`${base}/does-not-exist`);
   assert.equal(notFoundRes.status, 404);

@@ -418,6 +418,10 @@ export function createVocalFilter(deps?: VocalFilterDeps) {
         }
 
         if (rateLimited) {
+          while (inFlight > 0) {
+            await waitForCompletion();
+          }
+          commitReadySongs();
           while (nextDispatch < songs.length && keptSongs.length < safeLimit) {
             songStatuses[nextDispatch] = { kind: "error" };
             pendingKept += 1;

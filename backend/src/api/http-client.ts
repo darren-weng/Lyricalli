@@ -83,6 +83,24 @@ function toHeaderRecord(headers: HeadersInit | undefined): Record<string, string
   return out;
 }
 
+const SENSITIVE_REDIRECT_HEADERS = new Set([
+  "authorization",
+  "cookie",
+  "lrclib-api-key",
+  "lrclib-app-id",
+]);
+
+function stripCrossOriginHeaders(
+  init: RequestInit | undefined
+): RequestInit | undefined {
+  if (!init?.headers) return init;
+  const cleaned = new Headers(init.headers);
+  for (const key of SENSITIVE_REDIRECT_HEADERS) {
+    cleaned.delete(key);
+  }
+  return { ...init, headers: cleaned };
+}
+
 function createDecompressStream(
   encoding: string
 ): zlib.Gunzip | zlib.BrotliDecompress | zlib.Inflate | null {
@@ -157,14 +175,31 @@ function requestHttp2(
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    req.on("close", releaseStream);
+    let reqEnded = false;
+    let streamEnded = false;
+    let onStreamFailure: ((err: Error) => void) | null = null;
 
-    req.on("error", () => {
+    req.on("end", () => {
+      reqEnded = true;
+    });
+
+    req.on("error", (err: Error) => {
       finishStream();
       if (!settled) {
         settled = true;
         dropSession(url.origin, poolEntry);
         nativeFetch(url, init).then(resolve, reject);
+        return;
+      }
+      if (!streamEnded && onStreamFailure) {
+        onStreamFailure(err);
+      }
+    });
+
+    req.on("close", () => {
+      releaseStream();
+      if (settled && !reqEnded && !streamEnded && onStreamFailure) {
+        onStreamFailure(new Error("HTTP/2 stream closed before end"));
       }
     });
 
@@ -182,11 +217,18 @@ function requestHttp2(
 
       if (REDIRECT_STATUSES.has(status) && location && redirectCount < MAX_REDIRECTS) {
         settled = true;
+        streamEnded = true;
         finishStream();
         req.close(http2.constants.NGHTTP2_CANCEL);
         try {
           const nextUrl = new URL(location, url);
-          requestHttp2(nextUrl, init, redirectCount + 1).then(resolve, reject);
+          const nextInit =
+            nextUrl.origin === url.origin ? init : stripCrossOriginHeaders(init);
+          if (nextUrl.protocol !== "https:") {
+            nativeFetch(nextUrl, nextInit).then(resolve, reject);
+            return;
+          }
+          requestHttp2(nextUrl, nextInit, redirectCount + 1).then(resolve, reject);
         } catch (err) {
           reject(err);
         }
@@ -218,6 +260,9 @@ function requestHttp2(
         status === 204 || status === 304 || method === "HEAD"
           ? null
           : createDecompressStream(contentEncoding);
+      if (decompressor === null && contentEncoding !== "") {
+        responseHeaders.set("content-encoding", contentEncoding);
+      }
       const sourceStream = decompressor ? req.pipe(decompressor) : req;
 
       const webStream =
@@ -225,6 +270,20 @@ function requestHttp2(
           ? null
           : new ReadableStream<Uint8Array>({
               start(controller) {
+                onStreamFailure = (err: Error) => {
+                  if (streamEnded) return;
+                  streamEnded = true;
+                  finishStream();
+                  if (decompressor) {
+                    req.unpipe(decompressor);
+                    decompressor.destroy();
+                  }
+                  try {
+                    controller.error(err);
+                  } catch {
+                    // Already closed/errored.
+                  }
+                };
                 sourceStream.on("data", (chunk: Buffer) => {
                   try {
                     controller.enqueue(
@@ -235,6 +294,7 @@ function requestHttp2(
                   }
                 });
                 sourceStream.on("end", () => {
+                  streamEnded = true;
                   finishStream();
                   try {
                     controller.close();
@@ -243,6 +303,7 @@ function requestHttp2(
                   }
                 });
                 sourceStream.on("error", (err: Error) => {
+                  streamEnded = true;
                   finishStream();
                   try {
                     controller.error(err);
@@ -252,6 +313,7 @@ function requestHttp2(
                 });
               },
               cancel() {
+                streamEnded = true;
                 finishStream();
                 if (decompressor) {
                   req.unpipe(decompressor);
@@ -264,6 +326,7 @@ function requestHttp2(
             });
 
       if (webStream === null) {
+        streamEnded = true;
         finishStream();
       }
       settled = true;

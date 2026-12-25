@@ -701,3 +701,38 @@ test("filterBrowseCatalog uses probeSongFast before search, falls back on unknow
   assert.deepEqual(fastCalls, ["Fast Hit", "Fallback Inst", "Rate Limited"]);
   assert.deepEqual(searchCalls, ["Fallback Inst"]);
 });
+
+test("filterBrowseCatalog drains in-flight songs on mid-wave 429 without truncating keptSongs", async () => {
+  const filter = createVocalFilter({
+    concurrency: 2,
+    spacingMs: 0,
+    search: async (params) => {
+      if ("trackName" in params) {
+        if (params.trackName === "Slow Vocal") {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          return makeLrclibRows(params.artistName, 1, 0);
+        }
+        if (params.trackName === "Fast 429") {
+          throw new LrclibRateLimitError();
+        }
+        return makeLrclibRows(params.artistName, 1, 0);
+      }
+      return [];
+    },
+  });
+
+  const result = await filter.filterBrowseCatalog({
+    limit: 3,
+    songs: [
+      makeSong("1", "Slow Vocal", "A1", "10"),
+      makeSong("2", "Fast 429", "A2", "11"),
+      makeSong("3", "After 429", "A3", "12"),
+    ],
+    albums: [],
+  });
+
+  assert.deepEqual(
+    result.songs.map((s) => s.id),
+    ["1", "2", "3"]
+  );
+});

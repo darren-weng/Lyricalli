@@ -373,7 +373,10 @@ export async function getLyrics(track: string): Promise<SongData> {
 
     console.log(url);
 
-    const response = await upstreamFetch(url, buildFetchOptions());
+    const response = await upstreamFetch(url, {
+      ...buildFetchOptions(),
+      signal: AbortSignal.timeout(15_000),
+    });
     if (!response.ok) {
       if (response.status === 429) {
         throw new Error(
