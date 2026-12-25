@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fetchArtistPortraits, parseArtistPortrait } from "./artist-portrait";
+import {
+  fetchArtistPortrait,
+  fetchArtistPortraits,
+  parseArtistPortrait,
+} from "./artist-portrait";
 
 function createMockFetch(
   responder: (url: string) => Promise<Response>
@@ -194,4 +198,48 @@ test("fetchArtistPortraits deduplicates valid IDs, caps concurrency, and omits f
       ],
     ])
   );
+});
+
+test("fetchArtistPortrait stops reading and cancels the stream after </head>", async () => {
+  let chunksPulled = 0;
+  let cancelled = false;
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        chunksPulled += 1;
+        if (chunksPulled === 1) {
+          controller.enqueue(
+            encoder.encode(
+              '<html><head><meta property="og:image" content="https://is1-ssl.mzstatic.com/image/thumb/Features/v4/aa/1200x630cw.png" /></he'
+            )
+          );
+          return;
+        }
+        if (chunksPulled === 2) {
+          controller.enqueue(encoder.encode("ad><body>ignored body"));
+          return;
+        }
+        controller.enqueue(encoder.encode("<div>should never be read</div>"));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    },
+    { highWaterMark: 0 }
+  );
+
+  const portrait = await fetchArtistPortrait(
+    "1504424880",
+    createMockFetch(async () => new Response(body, { status: 200 }))
+  );
+
+  assert.deepEqual(portrait, {
+    kind: "photo",
+    url: "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/aa/544x544cc.jpg",
+    fallbackUrl:
+      "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/aa/544x544bb.jpg",
+  });
+  assert.equal(chunksPulled, 2);
+  assert.equal(cancelled, true);
 });

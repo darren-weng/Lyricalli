@@ -11,7 +11,9 @@ export interface FetchArtistPortraitsOptions {
 }
 
 export const DEFAULT_PORTRAIT_TIMEOUT_MS = 5_000;
-const DEFAULT_PORTRAIT_CONCURRENCY = 4;
+const DEFAULT_PORTRAIT_CONCURRENCY = 10;
+const MAX_PORTRAIT_HEAD_BYTES = 128 * 1024;
+const HEAD_CLOSE_RE = /<\/head\s*>/i;
 
 const APPLE_ID_RE = /^\d+$/;
 const APPLE_ARTWORK_HOST_RE = /^is\d+-ssl\.mzstatic\.com$/i;
@@ -191,6 +193,40 @@ export function parseArtistPortrait(html: string): ArtistPortrait {
   return { kind: "photo", url, fallbackUrl };
 }
 
+async function readResponseHead(response: Response): Promise<string> {
+  if (!response.body) {
+    return response.text();
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let html = "";
+  let totalBytes = 0;
+
+  try {
+    while (totalBytes < MAX_PORTRAIT_HEAD_BYTES) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      totalBytes += value.byteLength;
+      const chunk = decoder.decode(value, { stream: true });
+      const prevLen = html.length;
+      html += chunk;
+      const searchFrom = Math.max(0, prevLen - 16);
+      const match = HEAD_CLOSE_RE.exec(html.slice(searchFrom));
+      if (match !== null) {
+        html = html.slice(0, searchFrom + match.index + match[0].length);
+        break;
+      }
+    }
+    html += decoder.decode();
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+
+  return html;
+}
+
 export async function fetchArtistPortrait(
   browseId: string,
   fetchImpl: typeof fetch,
@@ -204,7 +240,7 @@ export async function fetchArtistPortrait(
     if (!response.ok) {
       return { kind: "none" };
     }
-    const html = await response.text();
+    const html = await readResponseHead(response);
     return parseArtistPortrait(html);
   } catch {
     return { kind: "none" };
