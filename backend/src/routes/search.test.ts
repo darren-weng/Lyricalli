@@ -263,7 +263,7 @@ test("GET /search renders Top charts and posts search input to /play", async (t)
   assert.match(html, /class="lyricalli-about-text"/);
   assert.match(
     html,
-    /Placeholder description: Lyricalli is a mix of typing and music\./
+    /Lyricalli is a Spotify-inspired game made by a bored student/
   );
 });
 
