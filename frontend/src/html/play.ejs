@@ -50,7 +50,47 @@
       </div>
     </div>
 
+      <button type="button" id="finishBtn" hidden>Finish</button>
+
       <p class="restart-hint"><kbd>tab &gt; enter</kbd> - restart</p>
+
+      <section id="results-panel" class="results-panel" aria-label="Song results" hidden>
+        <div class="results-top">
+          <div class="results-hero">
+            <div class="results-score-block">
+              <div class="results-label">score</div>
+              <div id="results-score" class="results-metric-lg">0</div>
+              <div id="results-score-ratio" class="results-submetric">0.0% of 0</div>
+            </div>
+          </div>
+
+          <div class="results-chart-panel">
+            <div id="results-chart" class="results-chart"></div>
+            <div id="results-hover-readout" class="results-hover-readout" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div class="results-stats-row">
+          <div class="results-stat">
+            <div class="results-label">acc</div>
+            <div id="results-acc" class="results-stat-value">100%</div>
+          </div>
+          <div class="results-stat">
+            <div class="results-label">max combo</div>
+            <div id="results-max-combo" class="results-stat-value">0</div>
+          </div>
+          <div class="results-stat">
+            <div class="results-label">characters</div>
+            <div id="results-chars" class="results-stat-value">0/0/0/0</div>
+            <div class="results-stat-note">correct / wrong / missed / fixed</div>
+          </div>
+        </div>
+
+        <div class="results-actions">
+          <button type="button" id="resultsRetryBtn" class="results-action-btn results-action-primary">Retry</button>
+          <a href="/" class="results-action-btn">New song</a>
+        </div>
+      </section>
     </main>
 
     <iframe

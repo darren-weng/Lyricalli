@@ -115,6 +115,14 @@ function assertSharedPlayMarkup(html: string): void {
     true,
     "places restart hint after player inside main.play-main"
   );
+
+  const contentCloseIndex = html.indexOf('id="content-container"');
+  const finishBtnIndex = html.indexOf('id="finishBtn"');
+  const resultsPanelIndex = html.indexOf('id="results-panel"');
+  assert.ok(finishBtnIndex > contentCloseIndex && finishBtnIndex < hintMatch.index, "places #finishBtn between #content-container and restart hint");
+  assert.ok(resultsPanelIndex > hintMatch.index && resultsPanelIndex < contentEndIndex, "places #results-panel after restart hint inside main.play-main");
+  assert.match(html, /<button type="button" id="finishBtn" hidden>Finish<\/button>/, "renders #finishBtn hidden by default");
+  assert.match(html, /<section id="results-panel" class="results-panel" aria-label="Song results" hidden>/, "renders #results-panel hidden by default");
 }
 
 test("play.ejs renders synced payload with shared search header and escaped output", () => {
