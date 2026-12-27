@@ -104,6 +104,17 @@ function assertSharedPlayMarkup(html: string): void {
   assert.match(html, /id="lyrics-container"/, "keeps #lyrics-container");
   assert.match(html, /id="audio-player"/, "keeps #audio-player");
   assert.match(html, /id="lyrics-data"/, "keeps #lyrics-data");
+
+  const contentEndIndex = html.indexOf("</main>");
+  const hintMatch = html.match(
+    /<p class="restart-hint"><kbd>tab &gt; enter<\/kbd> - restart<\/p>/
+  );
+  assert.ok(hintMatch !== null && hintMatch.index !== undefined, "renders restart hint below player");
+  assert.equal(
+    hintMatch.index > html.indexOf('id="lyrics-container"') && hintMatch.index < contentEndIndex,
+    true,
+    "places restart hint after player inside main.play-main"
+  );
 }
 
 test("play.ejs renders synced payload with shared search header and escaped output", () => {
