@@ -7,6 +7,11 @@ import { preconnectOrigin, upstreamFetch } from "./http-client";
 import { probeSongVocalViaGet } from "./lrclib";
 import { getDefaultCacheFile } from "./ttl-cache";
 import {
+  APPLE_IMAGE_HOST_SUFFIXES,
+  sanitizeAppleArtistDirectUrl,
+  sanitizeHttpsImageUrl,
+} from "./url-safety";
+import {
   createVocalFilter,
   type AlbumCandidate,
   type SongCandidate,
@@ -58,7 +63,7 @@ const defaultVocalFilter = createVocalFilter({
   persistPath: getDefaultCacheFile("vocal-verdicts.json"),
 });
 
-const APPLE_ID_RE = /^\d+$/;
+const APPLE_ID_RE = /^\d{1,20}$/;
 const APPLE_ARTWORK_HOST_RE = /^is\d+-ssl\.mzstatic\.com$/i;
 const APPLE_SIZE_SUFFIX_RE = /\/\d+x\d+bb\.(jpg|png)$/i;
 const ALBUM_URL_ID_RE = /\/album\/[^/]+\/(\d+)/;
@@ -152,6 +157,10 @@ function parseAppleSong(raw: unknown): SongCandidate | null {
     return null;
   }
   const albumId = ALBUM_URL_ID_RE.exec(url.value)?.[1] ?? "";
+  const safeThumb = sanitizeHttpsImageUrl(
+    thumbnail.value,
+    APPLE_IMAGE_HOST_SUFFIXES
+  );
   return {
     card: {
       id,
@@ -159,30 +168,11 @@ function parseAppleSong(raw: unknown): SongCandidate | null {
       artist: artist.value,
       album: "",
       albumId,
-      thumbnailUrl: upgradeThumbnailUrl(thumbnail.value),
-      fallbackThumbnailUrl: thumbnail.value,
+      thumbnailUrl: upgradeThumbnailUrl(safeThumb),
+      fallbackThumbnailUrl: safeThumb,
     },
     artistId: artistId.ok && isValidAppleId(artistId.value) ? artistId.value : "",
   };
-}
-
-function sanitizeAppleArtistUrl(rawUrl: string): string {
-  if (rawUrl === "") return "";
-  try {
-    const parsed = new URL(rawUrl);
-    if (
-      parsed.protocol === "https:" &&
-      parsed.hostname.toLowerCase() === "music.apple.com" &&
-      parsed.pathname.startsWith("/us/artist/")
-    ) {
-      parsed.search = "";
-      parsed.hash = "";
-      return parsed.toString();
-    }
-  } catch {
-    return "";
-  }
-  return "";
 }
 
 function parseAppleAlbum(raw: unknown): AlbumCandidate | null {
@@ -205,6 +195,10 @@ function parseAppleAlbum(raw: unknown): AlbumCandidate | null {
     return null;
   }
   const year = YEAR_RE.exec(releaseDate.value)?.[1] ?? "";
+  const safeThumb = sanitizeHttpsImageUrl(
+    thumbnail.value,
+    APPLE_IMAGE_HOST_SUFFIXES
+  );
   return {
     card: {
       browseId,
@@ -212,11 +206,11 @@ function parseAppleAlbum(raw: unknown): AlbumCandidate | null {
       type: "Album",
       artist: artist.value,
       year,
-      thumbnailUrl: upgradeThumbnailUrl(thumbnail.value),
-      fallbackThumbnailUrl: thumbnail.value,
+      thumbnailUrl: upgradeThumbnailUrl(safeThumb),
+      fallbackThumbnailUrl: safeThumb,
     },
     artistId: artistId.ok && isValidAppleId(artistId.value) ? artistId.value : "",
-    artistUrl: artistUrl.ok ? sanitizeAppleArtistUrl(artistUrl.value) : "",
+    artistUrl: artistUrl.ok ? sanitizeAppleArtistDirectUrl(artistUrl.value) : "",
     primaryGenreName: "",
   };
 }

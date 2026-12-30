@@ -7,6 +7,7 @@ import {
   upgradeThumbnailUrl,
 } from "./search";
 import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
+import { APPLE_IMAGE_HOST_SUFFIXES, sanitizeHttpsImageUrl } from "./url-safety";
 
 export interface AlbumTrack {
   trackNumber: number;
@@ -47,11 +48,19 @@ const defaultAlbumCache = createTtlCache<AlbumDetail>({
   maxEntries: 200,
   filePath: getDefaultCacheFile("albums.json"),
   validate: isAlbumDetail,
-  flushDebounceMs: 0,
+  flushDebounceMs: 500,
 });
+
+export function flushAlbumCache(): void {
+  defaultAlbumCache.flushSync();
+}
 
 export function isValidAlbumBrowseId(value: string): boolean {
   return isValidAppleId(value);
+}
+
+export function hasCachedAlbum(browseId: string): boolean {
+  return defaultAlbumCache.get(browseId) !== undefined;
 }
 
 function normalizeYear(raw: string): string | null {
@@ -111,7 +120,10 @@ export function parseAlbumDetail(raw: unknown): AlbumDetail {
         const artist = readOptionalString(item, "artistName");
         const releaseDate = readOptionalString(item, "releaseDate");
         const artwork = readOptionalString(item, "artworkUrl100");
-        const rawThumb = artwork.ok ? artwork.value : "";
+        const rawThumb = sanitizeHttpsImageUrl(
+          artwork.ok ? artwork.value : "",
+          APPLE_IMAGE_HOST_SUFFIXES
+        );
         collection = {
           browseId,
           title,

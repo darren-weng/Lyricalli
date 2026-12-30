@@ -10,6 +10,28 @@ const nativeFetch = globalThis.fetch;
 const sessions = new Map<string, PooledSession>();
 const MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+export const MAX_RESPONSE_BODY_BYTES = 5 * 1024 * 1024;
+const ALLOWED_UPSTREAM_HOSTS = new Set([
+  "rss.marketingtools.apple.com",
+  "itunes.apple.com",
+  "music.apple.com",
+  "lrclib.net",
+]);
+
+export function isAllowedUpstreamRedirect(nextUrl: URL): boolean {
+  return (
+    nextUrl.protocol === "https:" &&
+    ALLOWED_UPSTREAM_HOSTS.has(nextUrl.hostname.toLowerCase())
+  );
+}
+
+export function exceedsByteLimit(
+  currentBytes: number,
+  chunkBytes: number,
+  limitBytes = MAX_RESPONSE_BODY_BYTES
+): boolean {
+  return currentBytes + chunkBytes > limitBytes;
+}
 
 function dropSession(origin: string, entry: PooledSession): void {
   if (sessions.get(origin) === entry) {
@@ -222,12 +244,14 @@ function requestHttp2(
         req.close(http2.constants.NGHTTP2_CANCEL);
         try {
           const nextUrl = new URL(location, url);
-          const nextInit =
-            nextUrl.origin === url.origin ? init : stripCrossOriginHeaders(init);
-          if (nextUrl.protocol !== "https:") {
-            nativeFetch(nextUrl, nextInit).then(resolve, reject);
+          if (!isAllowedUpstreamRedirect(nextUrl)) {
+            reject(
+              new Error(`Blocked upstream redirect to ${nextUrl.origin}`)
+            );
             return;
           }
+          const nextInit =
+            nextUrl.origin === url.origin ? init : stripCrossOriginHeaders(init);
           requestHttp2(nextUrl, nextInit, redirectCount + 1).then(resolve, reject);
         } catch (err) {
           reject(err);
@@ -270,6 +294,7 @@ function requestHttp2(
           ? null
           : new ReadableStream<Uint8Array>({
               start(controller) {
+                let receivedBytes = 0;
                 onStreamFailure = (err: Error) => {
                   if (streamEnded) return;
                   streamEnded = true;
@@ -285,6 +310,18 @@ function requestHttp2(
                   }
                 };
                 sourceStream.on("data", (chunk: Buffer) => {
+                  if (streamEnded) return;
+                  if (exceedsByteLimit(receivedBytes, chunk.byteLength)) {
+                    const err = new Error(
+                      `Upstream response exceeded ${MAX_RESPONSE_BODY_BYTES} bytes`
+                    );
+                    if (onStreamFailure) {
+                      onStreamFailure(err);
+                    }
+                    req.close(http2.constants.NGHTTP2_CANCEL);
+                    return;
+                  }
+                  receivedBytes += chunk.byteLength;
                   try {
                     controller.enqueue(
                       new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)

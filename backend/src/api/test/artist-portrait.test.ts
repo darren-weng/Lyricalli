@@ -4,7 +4,7 @@ import {
   fetchArtistPortrait,
   fetchArtistPortraits,
   parseArtistPortrait,
-} from "./artist-portrait";
+} from "../artist-portrait";
 
 function createMockFetch(
   responder: (url: string) => Promise<Response>

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { LyricsContent } from "../api/lrclib";
+import type { LyricsContent } from "../../api/lrclib";
 
-const FRONTEND_DIR = path.resolve(__dirname, "..", "..", "..", "frontend", "src");
+const FRONTEND_DIR = path.resolve(__dirname, "..", "..", "..", "..", "frontend", "src");
 const PLAY_TEMPLATE_PATH = path.join(FRONTEND_DIR, "html", "play.ejs");
 const PLAY_SCRIPT_PATH = path.join(FRONTEND_DIR, "script", "play.js");
 const PLAY_STYLE_PATH = path.join(FRONTEND_DIR, "style", "play.css");

@@ -9,6 +9,43 @@ export interface RunYtMusicScriptOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const KILL_GRACE_MS = 1_000;
+const MAX_STDOUT_BYTES = 64 * 1024;
+const MAX_STDERR_BYTES = 16 * 1024;
+
+const ALLOWED_ENV_KEYS = new Set([
+  "PATH",
+  "HOME",
+  "USERPROFILE",
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "TMP",
+  "TEMP",
+  "TMPDIR",
+  "LOCALAPPDATA",
+  "APPDATA",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "SSL_CERT_FILE",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE",
+]);
+
+export function buildSanitizedChildEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {
+    PYTHONIOENCODING: "utf-8",
+  };
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    if (value !== undefined && ALLOWED_ENV_KEYS.has(key.toUpperCase())) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
 
 export function findYtMusicScript(): string {
   const candidates = [
@@ -34,48 +71,93 @@ export function runYtMusicScript(
 
   return new Promise((resolve, reject) => {
     let settled = false;
+    let exited = false;
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let forceKillTimer: NodeJS.Timeout | null = null;
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
 
     const pythonChild = spawn(pythonBin, [scriptPath, ...args], {
-      // Force UTF-8 so non-ASCII queries and titles do not fail on Windows cp1252.
-      env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+      // Pass only minimal OS variables so API keys and hosting secrets never enter Python.
+      env: buildSanitizedChildEnv(process.env),
     });
+
+    const terminateChild = () => {
+      if (exited) return;
+      pythonChild.kill("SIGTERM");
+      forceKillTimer = setTimeout(() => {
+        if (!exited) {
+          pythonChild.kill("SIGKILL");
+        }
+      }, KILL_GRACE_MS);
+      if (typeof forceKillTimer.unref === "function") {
+        forceKillTimer.unref();
+      }
+    };
+
+    const clearTimers = () => {
+      clearTimeout(timer);
+      if (forceKillTimer !== null) {
+        clearTimeout(forceKillTimer);
+        forceKillTimer = null;
+      }
+    };
 
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      pythonChild.kill();
+      terminateChild();
       reject(new Error(`ytmusic.py timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
     const settleResolve = (value: string) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
       resolve(value);
     };
 
     const settleReject = (error: Error) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearTimers();
       reject(error);
     };
 
     pythonChild.stdout.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      stdoutBytes += chunk.byteLength;
+      if (stdoutBytes > MAX_STDOUT_BYTES) {
+        terminateChild();
+        settleReject(new Error("ytmusic.py stdout exceeded maximum size"));
+        return;
+      }
       stdoutChunks.push(chunk);
     });
 
     pythonChild.stderr.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      stderrBytes += chunk.byteLength;
+      if (stderrBytes > MAX_STDERR_BYTES) {
+        terminateChild();
+        settleReject(new Error("ytmusic.py stderr exceeded maximum size"));
+        return;
+      }
       stderrChunks.push(chunk);
     });
 
     pythonChild.on("error", (err: Error) => {
+      exited = true;
       settleReject(err);
     });
 
     pythonChild.on("close", (code: number | null) => {
+      exited = true;
+      if (forceKillTimer !== null) {
+        clearTimeout(forceKillTimer);
+        forceKillTimer = null;
+      }
       if (settled) return;
       const stdoutText = Buffer.concat(stdoutChunks).toString("utf8");
       const stderrText = Buffer.concat(stderrChunks).toString("utf8").trim();

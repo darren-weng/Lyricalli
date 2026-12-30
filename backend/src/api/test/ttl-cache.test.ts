@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createTtlCache } from "./ttl-cache";
+import { createTtlCache } from "../ttl-cache";
 
 test("createTtlCache enforces TTL expiry, LRU eviction, and single-flight deduplication", async () => {
   let clock = 1_000;

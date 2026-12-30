@@ -4,8 +4,8 @@ import {
   createSuggester,
   normalizeSuggestQuery,
   type SuggestResponse,
-} from "./suggest";
-import { createTtlCache } from "./ttl-cache";
+} from "../suggest";
+import { createTtlCache } from "../ttl-cache";
 
 function createTestDeps(
   fetchImpl: typeof fetch,

@@ -9,8 +9,8 @@ import {
   isValidAppleId,
   parseAppleBrowsePayloads,
   upgradeThumbnailUrl,
-} from "./search";
-import { runYtMusicScript } from "./ytmusic-runner";
+} from "../search";
+import { runYtMusicScript } from "../ytmusic-runner";
 
 test("isValidAppleId accepts numeric strings and rejects malformed IDs", () => {
   assert.equal(isValidAppleId("1798556426"), true);

@@ -3,10 +3,10 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import express from "express";
-import { createBrowseCache } from "../api/browse-cache";
-import type { SearchResults } from "../api/search";
-import { createSearchHandler, type SearchHandlerDeps } from "./search";
+import ejs from "ejs";
+import { createBrowseCache } from "../../api/browse-cache";
+import type { SearchResults } from "../../api/search";
+import { createSearchHandler, type SearchHandlerDeps } from "../search";
 
 const EMPTY_RESULTS: SearchResults = {
   songs: [],
@@ -58,6 +58,7 @@ const SEARCH_VIEW_PATH = path.resolve(
   "..",
   "..",
   "..",
+  "..",
   "frontend",
   "src",
   "html",
@@ -77,17 +78,43 @@ async function startSearchServer(
   t: TestContext,
   deps: Omit<SearchHandlerDeps, "viewPath">
 ): Promise<string> {
-  const app = express();
-  app.set("view engine", "ejs");
-  app.get(
-    "/search",
-    createSearchHandler({
-      ...deps,
-      viewPath: SEARCH_VIEW_PATH,
-    })
-  );
+  const handler = createSearchHandler({
+    ...deps,
+    viewPath: SEARCH_VIEW_PATH,
+  });
 
-  const server = http.createServer(app);
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    if (req.method !== "GET" || pathname !== "/search") {
+      res.writeHead(404);
+      res.end("Not Found");
+      return;
+    }
+    void handler(
+      { params: {} },
+      {
+        status(code) {
+          return {
+            render(view, locals) {
+              const filename = view.endsWith(".ejs") ? view : `${view}.ejs`;
+              ejs
+                .renderFile(filename, locals, { cache: true, filename })
+                .then((html) => {
+                  res.writeHead(code, {
+                    "Content-Type": "text/html; charset=utf-8",
+                  });
+                  res.end(html);
+                })
+                .catch((error: unknown) => {
+                  res.writeHead(500);
+                  res.end(String(error));
+                });
+            },
+          };
+        },
+      }
+    );
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());

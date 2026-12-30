@@ -1,8 +1,18 @@
 import { upstreamFetch } from "./http-client";
+import { ConcurrencyLimitError, createConcurrencyGate } from "./limits";
 import { runYtMusicScript } from "./ytmusic-runner";
 import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
+import {
+  YOUTUBE_IMAGE_HOST_SUFFIXES,
+  isValidYouTubeVideoId,
+  sanitizeHttpsImageUrl,
+} from "./url-safety";
 
 const DEFAULT_MEDIA_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_CONCURRENT_YTMUSIC_SPAWNS = 3;
+const ytMusicConcurrencyGate = createConcurrencyGate(
+  MAX_CONCURRENT_YTMUSIC_SPAWNS
+);
 
 function normalizeTrackKey(track: string): string {
   return track.trim().replace(/\s+/g, " ").toLowerCase();
@@ -38,7 +48,7 @@ const defaultMusicDataCache = createTtlCache<MusicData>({
   maxEntries: 500,
   filePath: getDefaultCacheFile("ytmusic.json"),
   validate: isMusicData,
-  flushDebounceMs: 0,
+  flushDebounceMs: 500,
 });
 
 const defaultLyricsCache = createTtlCache<SongData>({
@@ -46,8 +56,13 @@ const defaultLyricsCache = createTtlCache<SongData>({
   maxEntries: 200,
   filePath: getDefaultCacheFile("lyrics.json"),
   validate: isSongData,
-  flushDebounceMs: 0,
+  flushDebounceMs: 500,
 });
+
+export function flushMediaCaches(): void {
+  defaultMusicDataCache.flushSync();
+  defaultLyricsCache.flushSync();
+}
 
 const HIRAGANA_RE = /[\u3040-\u309F]/;
 
@@ -336,13 +351,38 @@ export async function searchLrclib(
   return results;
 }
 
+export function hasCachedLyrics(track: string): boolean {
+  return defaultLyricsCache.get(normalizeTrackKey(track)) !== undefined;
+}
+
 export async function getMusicData(track: string): Promise<MusicData> {
   const key = normalizeTrackKey(track);
   return defaultMusicDataCache.getOrLoad(key, async () => {
-    const stdout = await runYtMusicScript(["song", track], { timeoutMs: 10_000 });
-    const parsed: unknown = JSON.parse(stdout);
-    return parseMusicData(parsed);
+    const release = ytMusicConcurrencyGate.tryAcquire();
+    if (release === null) {
+      throw new ConcurrencyLimitError("Too many song lookups in progress");
+    }
+    try {
+      const stdout = await runYtMusicScript(["song", track], {
+        timeoutMs: 10_000,
+      });
+      const parsed: unknown = JSON.parse(stdout);
+      return parseMusicData(parsed);
+    } finally {
+      release();
+    }
   });
+}
+
+export function buildYoutubeEmbedUrl(videoId: string): string {
+  if (!isValidYouTubeVideoId(videoId)) {
+    return "";
+  }
+  return (
+    "https://www.youtube.com/embed/" +
+    videoId +
+    "?enablejsapi=1&controls=0&disablekb=1&rel=0"
+  );
 }
 
 // returns synced and unsynced lyrics + youtube link
@@ -370,8 +410,6 @@ export async function getLyrics(track: string): Promise<SongData> {
       encodeURIComponent(musicData[2]) +
       "&duration=" +
       musicData[3];
-
-    console.log(url);
 
     const response = await upstreamFetch(url, {
       ...buildFetchOptions(),
@@ -426,11 +464,11 @@ export async function getLyrics(track: string): Promise<SongData> {
     }
 
     return {
-      youtubeUrl:
-        "https://www.youtube.com/embed/" +
-        musicData[4] +
-        "?enablejsapi=1&controls=0&disablekb=1&rel=0",
-      thumbnailUrl: musicData[5],
+      youtubeUrl: buildYoutubeEmbedUrl(musicData[4]),
+      thumbnailUrl: sanitizeHttpsImageUrl(
+        musicData[5],
+        YOUTUBE_IMAGE_HOST_SUFFIXES
+      ),
       lyrics,
       ...(payload.trackName !== undefined ? { trackName: payload.trackName } : {}),
       ...(payload.artistName !== undefined

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
-import type { SuggestResponse } from "../api/suggest";
-import { createSuggestHandler } from "./suggest";
+import type { SuggestResponse } from "../../api/suggest";
+import { createSuggestHandler } from "../suggest";
 
 function isAddressInfo(value: unknown): value is AddressInfo {
   return (

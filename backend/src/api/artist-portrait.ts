@@ -1,5 +1,6 @@
 import { upstreamFetch } from "./http-client";
 import { createTtlCache, getDefaultCacheFile, type TtlCache } from "./ttl-cache";
+import { sanitizeAppleArtistDirectUrl } from "./url-safety";
 
 export type ArtistPortrait =
   | { kind: "photo"; url: string; fallbackUrl: string }
@@ -256,9 +257,10 @@ export async function fetchArtistPortrait(
   timeoutMs = DEFAULT_PORTRAIT_TIMEOUT_MS,
   directUrl?: string
 ): Promise<ArtistPortrait> {
+  const safeDirectUrl = directUrl ? sanitizeAppleArtistDirectUrl(directUrl) : "";
   const url =
-    directUrl && directUrl.startsWith("https://music.apple.com/us/artist/")
-      ? directUrl
+    safeDirectUrl !== ""
+      ? safeDirectUrl
       : `https://music.apple.com/us/artist/${encodeURIComponent(browseId)}`;
   try {
     const response = await fetchImpl(url, {

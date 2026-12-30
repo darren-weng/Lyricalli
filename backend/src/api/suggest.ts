@@ -19,6 +19,7 @@ import {
   upgradeThumbnailUrl,
 } from "./search";
 import { createTtlCache, getDefaultCacheFile, type TtlCache } from "./ttl-cache";
+import { APPLE_IMAGE_HOST_SUFFIXES, sanitizeHttpsImageUrl } from "./url-safety";
 
 export type ArtistSuggestion = {
   kind: "artist";
@@ -313,7 +314,10 @@ function rankAlbumSuggestions(
     if (!artistField.ok || !releaseField.ok || !artworkField.ok) continue;
 
     const artist = artistField.value;
-    const rawThumb = artworkField.value;
+    const rawThumb = sanitizeHttpsImageUrl(
+      artworkField.value,
+      APPLE_IMAGE_HOST_SUFFIXES
+    );
     const candidate: AlbumCandidate = {
       album: {
         browseId,
@@ -440,7 +444,10 @@ function rankSongSuggestions(
     const artist = artistField.value;
     const album = albumField.value;
     const albumId = readNumericId(item.collectionId) ?? "";
-    const rawThumb = artworkField.value;
+    const rawThumb = sanitizeHttpsImageUrl(
+      artworkField.value,
+      APPLE_IMAGE_HOST_SUFFIXES
+    );
     const song: SongSuggestion = {
       kind: "song",
       id,
@@ -653,3 +660,11 @@ export function createSuggester(
 }
 
 export const getSuggestions = createSuggester();
+
+export function hasCachedSuggestions(rawQuery: string): boolean {
+  const query = normalizeSuggestQuery(rawQuery);
+  if (query.length < MIN_SUGGEST_QUERY_LENGTH) {
+    return true;
+  }
+  return defaultSuggestCache.get(query.toLowerCase()) !== undefined;
+}

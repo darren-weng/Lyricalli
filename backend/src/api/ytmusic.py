@@ -61,7 +61,7 @@ def extract_album_info(item: dict) -> tuple[str, str]:
 def handle_song(ytmusic: YTMusic, query: str) -> int:
     results = ytmusic.search(query, filter="songs", limit=1)
     if not results or not isinstance(results[0], dict):
-        print(f"No song found for query: {query}", file=sys.stderr)
+        print("No song found", file=sys.stderr)
         return 1
 
     song = results[0]

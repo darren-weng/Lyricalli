@@ -4,7 +4,7 @@ import {
   LrclibRateLimitError,
   searchLrclib,
   type LrclibSearchResult,
-} from "./lrclib";
+} from "../lrclib";
 import {
   classifyArtistVocalStatus,
   classifySongVocalStatus,
@@ -13,7 +13,7 @@ import {
   isObviousVocalGenre,
   type AlbumCandidate,
   type SongCandidate,
-} from "./vocal-filter";
+} from "../vocal-filter";
 
 function makeSong(
   id: string,

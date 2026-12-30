@@ -3,12 +3,13 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import express from "express";
-import type { ArtistDetail } from "../api/artist";
-import { createArtistHandler, type ArtistHandlerDeps } from "./artist";
+import ejs from "ejs";
+import type { ArtistDetail } from "../../api/artist";
+import { createArtistHandler, type ArtistHandlerDeps } from "../artist";
 
 const ARTIST_VIEW_PATH = path.resolve(
   __dirname,
+  "..",
   "..",
   "..",
   "..",
@@ -60,17 +61,44 @@ async function startArtistServer(
   t: TestContext,
   deps: Omit<ArtistHandlerDeps, "viewPath">
 ): Promise<string> {
-  const app = express();
-  app.set("view engine", "ejs");
-  app.get(
-    "/artist/:browseId",
-    createArtistHandler({
-      ...deps,
-      viewPath: ARTIST_VIEW_PATH,
-    })
-  );
+  const handler = createArtistHandler({
+    ...deps,
+    viewPath: ARTIST_VIEW_PATH,
+  });
 
-  const server = http.createServer(app);
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    if (req.method !== "GET" || !pathname.startsWith("/artist/")) {
+      res.writeHead(404);
+      res.end("Not Found");
+      return;
+    }
+    const browseId = decodeURIComponent(pathname.slice("/artist/".length));
+    void handler(
+      { params: { browseId } },
+      {
+        status(code) {
+          return {
+            render(view, locals) {
+              const filename = view.endsWith(".ejs") ? view : `${view}.ejs`;
+              ejs
+                .renderFile(filename, locals, { cache: true, filename })
+                .then((html) => {
+                  res.writeHead(code, {
+                    "Content-Type": "text/html; charset=utf-8",
+                  });
+                  res.end(html);
+                })
+                .catch((error: unknown) => {
+                  res.writeHead(500);
+                  res.end(String(error));
+                });
+            },
+          };
+        },
+      }
+    );
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());

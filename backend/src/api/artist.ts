@@ -13,6 +13,7 @@ import {
   upgradeThumbnailUrl,
 } from "./search";
 import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
+import { APPLE_IMAGE_HOST_SUFFIXES, sanitizeHttpsImageUrl } from "./url-safety";
 
 export type ArtistImage =
   | ArtistPortrait
@@ -59,8 +60,12 @@ const defaultDiscographyCache = createTtlCache<ArtistDiscography>({
   maxEntries: 200,
   filePath: getDefaultCacheFile("artists.json"),
   validate: isArtistDiscography,
-  flushDebounceMs: 0,
+  flushDebounceMs: 500,
 });
+
+export function flushArtistCache(): void {
+  defaultDiscographyCache.flushSync();
+}
 const YEAR_RE = /\b(\d{4})\b/;
 // iTunes lookup returns collectionType "Album" on singles, EPs, and instrumental editions too, so filter by title suffix.
 export const SINGLE_OR_EP_TITLE_RE = /(\s-\s(Single|EP)|\sEP(?:\s*\([^)]*\))?)$/i;
@@ -74,6 +79,10 @@ export const VIDEO_VERSION_SUFFIX_RE = /\s*[\[(]\s*video\s+version\s*[\])]$/i;
 
 export function isValidArtistBrowseId(value: string): boolean {
   return isValidAppleId(value);
+}
+
+export function hasCachedArtist(browseId: string): boolean {
+  return defaultDiscographyCache.get(browseId) !== undefined;
 }
 
 export function normalizeYear(raw: string): string | null {
@@ -209,7 +218,10 @@ export function parseArtistDiscography(
     const rawReleaseDate = releaseDate.ok ? releaseDate.value : "";
     const year = normalizeYear(rawReleaseDate);
     const artwork = readOptionalString(item, "artworkUrl100");
-    const rawThumb = artwork.ok ? artwork.value : "";
+    const rawThumb = sanitizeHttpsImageUrl(
+      artwork.ok ? artwork.value : "",
+      APPLE_IMAGE_HOST_SUFFIXES
+    );
 
     const candidate: AlbumCandidate = {
       album: {

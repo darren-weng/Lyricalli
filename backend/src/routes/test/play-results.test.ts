@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const FRONTEND_DIR = path.resolve(__dirname, "..", "..", "..", "frontend", "src");
+const FRONTEND_DIR = path.resolve(__dirname, "..", "..", "..", "..", "frontend", "src");
 const PLAY_SCRIPT = fs.readFileSync(path.join(FRONTEND_DIR, "script", "play.js"), "utf8");
 const CHECKER_SCRIPT = fs.readFileSync(path.join(FRONTEND_DIR, "script", "checker.js"), "utf8");
 

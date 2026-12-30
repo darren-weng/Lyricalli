@@ -4,8 +4,8 @@ import {
   getAlbum,
   isValidAlbumBrowseId,
   parseAlbumDetail,
-} from "./album";
-import { runYtMusicScript } from "./ytmusic-runner";
+} from "../album";
+import { runYtMusicScript } from "../ytmusic-runner";
 
 test("isValidAlbumBrowseId accepts numeric Apple IDs and rejects malformed values", () => {
   assert.equal(isValidAlbumBrowseId("1650319526"), true);

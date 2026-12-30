@@ -12,26 +12,17 @@
     "start:prod": "node dist/app.js",
     "dev": "tsx watch backend/src/app.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test backend/src/app.test.ts backend/src/api/*.test.ts backend/src/routes/*.test.ts"
+    "test": "tsx --test backend/src/test/*.test.ts backend/src/api/test/*.test.ts backend/src/routes/test/*.test.ts"
   },
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "body-parser": "^1.20.2",
-    "dotenv": "^16.4.5",
     "ejs": "^3.1.10",
-    "express": "^4.19.2",
-    "flexsearch": "^0.7.43",
     "kuroshiro": "~1.1.2",
     "kuroshiro-analyzer-kuromoji": "^1.1.0",
-    "node-fetch": "^3.3.2",
-    "node-youtube-music": "^0.10.3",
-    "undici": "^6.14.1",
     "unidecode": "^1.0.1"
   },
   "devDependencies": {
-    "@types/body-parser": "^1.19.6",
-    "@types/express": "^5.0.6",
     "@types/node": "^26.6.6",
     "@types/unidecode": "^1.1.0",
     "tsx": "^4.23.15",

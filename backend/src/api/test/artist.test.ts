@@ -4,7 +4,7 @@ import {
   getArtist,
   isValidArtistBrowseId,
   parseArtistDiscography,
-} from "./artist";
+} from "../artist";
 
 const LAUFEY_ID = "1504424880";
 const KENDRICK_ID = "368183298";
