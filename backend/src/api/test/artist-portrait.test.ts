@@ -4,7 +4,10 @@ import {
   fetchArtistPortrait,
   fetchArtistPortraits,
   parseArtistPortrait,
+  resolveArtistPortrait,
+  type ArtistPortrait,
 } from "../artist-portrait";
+import { createTtlCache } from "../ttl-cache";
 
 function createMockFetch(
   responder: (url: string) => Promise<Response>
@@ -271,4 +274,81 @@ test("fetchArtistPortrait uses validated direct artistUrl and ignores unsafe URL
     "https://music.apple.com/us/artist/laufey/1504424880",
     "https://music.apple.com/us/artist/1504424880",
   ]);
+});
+
+test("resolveArtistPortrait caches HTTP-200 missing portraits, skips caching errors, and coalesces concurrent fetches", async () => {
+  const cache = createTtlCache<ArtistPortrait>({
+    defaultTtlMs: 60_000,
+    maxEntries: 10,
+    filePath: null,
+  });
+  let noneCalls = 0;
+  const noneFetch = createMockFetch(async () => {
+    noneCalls += 1;
+    return new Response("<html><head><title>Artist</title></head></html>", {
+      status: 200,
+    });
+  });
+  assert.deepEqual(
+    await resolveArtistPortrait("201", { fetchImpl: noneFetch, cache }),
+    { kind: "none" }
+  );
+  assert.deepEqual(
+    await resolveArtistPortrait("201", { fetchImpl: noneFetch, cache }),
+    { kind: "none" }
+  );
+  assert.equal(noneCalls, 1);
+
+  let errorCalls = 0;
+  const errorFetch = createMockFetch(async () => {
+    errorCalls += 1;
+    if (errorCalls === 1) {
+      return new Response("boom", { status: 503 });
+    }
+    if (errorCalls === 2) {
+      throw new Error("timeout");
+    }
+    return new Response(
+      '<meta property="og:image" content="https://is1-ssl.mzstatic.com/image/thumb/Features/v4/202/1200x630cw.png" />',
+      { status: 200 }
+    );
+  });
+  assert.deepEqual(
+    await resolveArtistPortrait("202", { fetchImpl: errorFetch, cache }),
+    { kind: "none" }
+  );
+  assert.deepEqual(
+    await resolveArtistPortrait("202", { fetchImpl: errorFetch, cache }),
+    { kind: "none" }
+  );
+  const recovered = await resolveArtistPortrait("202", {
+    fetchImpl: errorFetch,
+    cache,
+  });
+  assert.equal(recovered.kind, "photo");
+  assert.equal(errorCalls, 3);
+
+  let concurrentCalls = 0;
+  let releaseFetch!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseFetch = resolve;
+  });
+  const concurrentFetch = createMockFetch(async () => {
+    concurrentCalls += 1;
+    await gate;
+    return new Response(
+      '<meta property="og:image" content="https://is1-ssl.mzstatic.com/image/thumb/Features/v4/203/1200x630cw.png" />',
+      { status: 200 }
+    );
+  });
+  const pending = Promise.all([
+    resolveArtistPortrait("203", { fetchImpl: concurrentFetch, cache }),
+    resolveArtistPortrait("203", { fetchImpl: concurrentFetch, cache }),
+    resolveArtistPortrait("203", { fetchImpl: concurrentFetch, cache }),
+  ]);
+  await Promise.resolve();
+  releaseFetch();
+  const settled = await pending;
+  assert.equal(concurrentCalls, 1);
+  assert.ok(settled.every((item) => item.kind === "photo"));
 });

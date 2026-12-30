@@ -1,6 +1,7 @@
 import http, { type IncomingMessage, type ServerResponse } from "http";
 import path from "path";
 import fs from "fs";
+import zlib from "zlib";
 import { flushMediaCaches, getLyrics, hasCachedLyrics } from "./api/lrclib";
 import { browseCatalog } from "./api/search";
 import { createBrowseCache } from "./api/browse-cache";
@@ -165,6 +166,76 @@ function getEjsRenderFile(): Promise<EjsRenderFile> {
   return ejsRenderFilePromise;
 }
 
+const MIN_COMPRESS_BYTES = 1024;
+type ResponseEncoding = "br" | "gzip";
+
+function isCompressibleContentType(contentType: string): boolean {
+  return (
+    contentType.startsWith("text/") ||
+    contentType.startsWith("application/javascript") ||
+    contentType.startsWith("application/json") ||
+    contentType.startsWith("image/svg+xml")
+  );
+}
+
+function acceptsEncoding(acceptEncoding: string, target: ResponseEncoding): boolean {
+  const parts = acceptEncoding.toLowerCase().split(",");
+  for (const part of parts) {
+    const [rawName, ...params] = part.trim().split(";");
+    const name = rawName?.trim();
+    if (name !== target) continue;
+    let quality = 1;
+    for (const param of params) {
+      const [k, v] = param.trim().split("=");
+      if (k?.trim() === "q" && v !== undefined) {
+        const parsed = Number(v.trim());
+        if (Number.isFinite(parsed)) {
+          quality = parsed;
+        }
+      }
+    }
+    return quality > 0;
+  }
+  return false;
+}
+
+function pickResponseEncoding(
+  req: IncomingMessage,
+  contentType: string,
+  byteLength: number
+): ResponseEncoding | null {
+  if (byteLength < MIN_COMPRESS_BYTES || !isCompressibleContentType(contentType)) {
+    return null;
+  }
+  const raw = req.headers["accept-encoding"];
+  if (typeof raw !== "string") return null;
+  if (acceptsEncoding(raw, "br")) return "br";
+  if (acceptsEncoding(raw, "gzip")) return "gzip";
+  return null;
+}
+
+function compressBody(body: Buffer, encoding: ResponseEncoding): Buffer {
+  if (encoding === "br") {
+    return zlib.brotliCompressSync(body, {
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+    });
+  }
+  return zlib.gzipSync(body, { level: 6 });
+}
+
+function ifNoneMatchMatches(
+  header: string | undefined,
+  etag: string
+): boolean {
+  if (typeof header !== "string" || header.trim() === "") {
+    return false;
+  }
+  return header
+    .split(",")
+    .map((entry) => entry.trim())
+    .some((entry) => entry === "*" || entry === etag);
+}
+
 async function sendRenderedView(
   req: IncomingMessage,
   res: ServerResponse,
@@ -180,12 +251,23 @@ async function sendRenderedView(
     filename,
   });
   if (res.headersSent) return;
-  const body = Buffer.from(html, "utf8");
-  res.writeHead(statusCode, {
-    "Content-Type": "text/html; charset=utf-8",
-    "Content-Length": String(body.byteLength),
+  const rawBody = Buffer.from(html, "utf8");
+  const contentType = "text/html; charset=utf-8";
+  const headers: Record<string, string> = {
+    "Content-Type": contentType,
     ...extraHeaders,
-  });
+  };
+  let body: Buffer<ArrayBufferLike> = rawBody;
+  if (rawBody.byteLength >= MIN_COMPRESS_BYTES) {
+    headers.Vary = "Accept-Encoding";
+    const encoding = pickResponseEncoding(req, contentType, rawBody.byteLength);
+    if (encoding !== null) {
+      body = compressBody(rawBody, encoding);
+      headers["Content-Encoding"] = encoding;
+    }
+  }
+  headers["Content-Length"] = String(body.byteLength);
+  res.writeHead(statusCode, headers);
   res.end(req.method === "HEAD" ? undefined : body);
 }
 
@@ -227,21 +309,25 @@ function sendErrorPage(
 
 function createResponseAdapter(
   req: IncomingMessage,
-  res: ServerResponse
+  res: ServerResponse,
+  okHeaders?: Record<string, string>
 ): RenderableResponse {
   return {
     status(code: number) {
       return {
         render(view: string, locals: object) {
-          sendRenderedView(req, res, code, view, locals).catch((error: unknown) => {
-            console.error("View render failed:", error);
-            if (!res.headersSent) {
-              res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+          const extra = code === 200 ? okHeaders : undefined;
+          sendRenderedView(req, res, code, view, locals, extra).catch(
+            (error: unknown) => {
+              console.error("View render failed:", error);
+              if (!res.headersSent) {
+                res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+              }
+              if (!res.writableEnded) {
+                res.end("Internal Server Error");
+              }
             }
-            if (!res.writableEnded) {
-              res.end("Internal Server Error");
-            }
-          });
+          );
         },
       };
     },
@@ -288,6 +374,7 @@ function readFormBody(req: IncomingMessage): Promise<URLSearchParams> {
 }
 
 function tryServeStatic(
+  req: IncomingMessage,
   method: string,
   pathname: string,
   res: ServerResponse
@@ -346,15 +433,66 @@ function tryServeStatic(
 
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
-  res.writeHead(200, {
-    "Content-Type": contentType,
-    "Content-Length": String(stat.size),
-    "Cache-Control": "public, max-age=3600",
-  });
-  if (method === "HEAD") {
+  const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+  const compressible =
+    stat.size >= MIN_COMPRESS_BYTES && isCompressibleContentType(contentType);
+
+  if (ifNoneMatchMatches(req.headers["if-none-match"], etag)) {
+    const headers: Record<string, string> = {
+      ETag: etag,
+      "Cache-Control": "public, max-age=3600",
+    };
+    if (compressible) {
+      headers.Vary = "Accept-Encoding";
+    }
+    res.writeHead(304, headers);
     res.end();
     return true;
   }
+
+  const headers: Record<string, string> = {
+    "Content-Type": contentType,
+    "Cache-Control": "public, max-age=3600",
+    ETag: etag,
+  };
+  if (compressible) {
+    headers.Vary = "Accept-Encoding";
+  }
+
+  if (method === "HEAD") {
+    headers["Content-Length"] = String(stat.size);
+    res.writeHead(200, headers);
+    res.end();
+    return true;
+  }
+
+  const encoding = pickResponseEncoding(req, contentType, stat.size);
+  if (encoding !== null) {
+    fs.readFile(filePath, (error, raw) => {
+      if (error) {
+        console.error("Static file read failed:", error);
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        }
+        if (!res.writableEnded) {
+          res.end();
+        }
+        return;
+      }
+      if (res.headersSent) return;
+      const compressed = compressBody(raw, encoding);
+      res.writeHead(200, {
+        ...headers,
+        "Content-Encoding": encoding,
+        "Content-Length": String(compressed.byteLength),
+      });
+      res.end(compressed);
+    });
+    return true;
+  }
+
+  headers["Content-Length"] = String(stat.size);
+  res.writeHead(200, headers);
   const stream = fs.createReadStream(filePath);
   stream.on("error", (error: unknown) => {
     console.error("Static file read failed:", error);
@@ -514,7 +652,12 @@ function createRequestHandler(
 
     if (method === "GET" || method === "HEAD") {
       if (pathname === "/" || pathname === "/search") {
-        void searchHandler({ params: {} }, createResponseAdapter(req, res));
+        void searchHandler(
+          { params: {} },
+          createResponseAdapter(req, res, {
+            "Cache-Control": "private, max-age=60",
+          })
+        );
         return;
       }
 
@@ -645,7 +788,7 @@ function createRequestHandler(
         }
       }
 
-      if (tryServeStatic(method, pathname, res)) {
+      if (tryServeStatic(req, method, pathname, res)) {
         return;
       }
 

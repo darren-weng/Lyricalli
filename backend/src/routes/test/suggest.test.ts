@@ -65,7 +65,7 @@ test("GET /api/suggest returns JSON payload with private max-age cache header", 
   assert.equal(seenQuery, "Laufey");
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
-  assert.equal(res.headers.get("cache-control"), "private, max-age=300");
+  assert.equal(res.headers.get("cache-control"), "private, max-age=3600");
   assert.deepEqual(await res.json(), payload);
 });
 
@@ -122,7 +122,7 @@ test("HEAD /api/suggest returns headers and empty body", async (t) => {
   const res = await fetch(`${baseUrl}/api/suggest?q=ab`, { method: "HEAD" });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
-  assert.equal(res.headers.get("cache-control"), "private, max-age=300");
+  assert.equal(res.headers.get("cache-control"), "private, max-age=3600");
   assert.equal(
     res.headers.get("content-length"),
     String(Buffer.byteLength(JSON.stringify(payload), "utf8"))

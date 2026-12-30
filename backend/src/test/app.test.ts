@@ -25,6 +25,9 @@ test("node:http app server serves static assets with Cache-Control, blocks path 
   assert.equal(cssRes.status, 200);
   assert.match(cssRes.headers.get("content-type") ?? "", /text\/css/);
   assert.equal(cssRes.headers.get("cache-control"), "public, max-age=3600");
+  assert.equal(cssRes.headers.get("vary"), "Accept-Encoding");
+  const cssEtag = cssRes.headers.get("etag");
+  assert.ok(cssEtag && cssEtag.startsWith('W/"'));
   assert.equal(cssRes.headers.get("x-content-type-options"), "nosniff");
   assert.equal(cssRes.headers.get("x-frame-options"), "DENY");
   assert.equal(
@@ -36,6 +39,24 @@ test("node:http app server serves static assets with Cache-Control, blocks path 
     /frame-ancestors 'none'/
   );
   assert.equal(cssRes.headers.get("strict-transport-security"), null);
+
+  const cssNotModified = await fetch(`${base}/style/search-page.css`, {
+    headers: { "If-None-Match": cssEtag },
+  });
+  assert.equal(cssNotModified.status, 304);
+  assert.equal((await cssNotModified.text()).length, 0);
+
+  const cssIdentityRes = await fetch(`${base}/style/play.css`, {
+    headers: { "Accept-Encoding": "identity" },
+  });
+  assert.equal(cssIdentityRes.status, 200);
+  assert.equal(cssIdentityRes.headers.get("content-encoding"), null);
+
+  const pngRes = await fetch(`${base}/assets/lyricalli-logo.png`, {
+    headers: { "Accept-Encoding": "br, gzip" },
+  });
+  assert.equal(pngRes.status, 200);
+  assert.equal(pngRes.headers.get("content-encoding"), null);
 
   for (const blockedPath of [
     "/html/play.ejs",
@@ -77,7 +98,7 @@ test("node:http app server serves static assets with Cache-Control, blocks path 
     suggestShortRes.headers.get("content-type"),
     "application/json; charset=utf-8"
   );
-  assert.equal(suggestShortRes.headers.get("cache-control"), "private, max-age=300");
+  assert.equal(suggestShortRes.headers.get("cache-control"), "private, max-age=3600");
   assert.deepEqual(await suggestShortRes.json(), {
     query: "a",
     artists: [],
@@ -96,7 +117,7 @@ test("node:http app server serves static assets with Cache-Control, blocks path 
   );
   assert.equal(
     headSuggestShortRes.headers.get("cache-control"),
-    "private, max-age=300"
+    "private, max-age=3600"
   );
   assert.equal((await headSuggestShortRes.text()).length, 0);
 

@@ -32,7 +32,7 @@ export interface AlbumDetail {
 
 const YEAR_RE = /\b(\d{4})\b/;
 const ALBUM_TIMEOUT_MS = 15_000;
-const ALBUM_CACHE_TTL_MS = 60 * 60 * 1000;
+const ALBUM_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function isAlbumDetail(value: unknown): value is AlbumDetail {
   return (

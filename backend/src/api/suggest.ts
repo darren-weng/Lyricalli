@@ -69,9 +69,9 @@ export interface SuggestDeps {
   timeoutMs?: number;
 }
 
-const MIN_SUGGEST_QUERY_LENGTH = 2;
+const MIN_SUGGEST_QUERY_LENGTH = 3;
 const MAX_SUGGEST_QUERY_LENGTH = 80;
-const SUGGEST_CACHE_TTL_MS = 60 * 60 * 1000;
+const SUGGEST_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const SUGGEST_CACHE_MAX_ENTRIES = 500;
 const SUGGEST_CACHE_FLUSH_DEBOUNCE_MS = 50;
 const SUGGEST_TIMEOUT_MS = 4_000;
@@ -83,7 +83,6 @@ const MAX_ARTISTS = 3;
 const MAX_ALBUMS = 3;
 const MAX_SONGS = 5;
 
-const ARTIST_FETCH_LIMIT = 6;
 const ALBUM_FETCH_LIMIT = 8;
 const SONG_FETCH_LIMIT = 10;
 
@@ -205,73 +204,84 @@ function parseRetryAfterMs(headerValue: string | null): number {
   return clamped * 1000;
 }
 
-function collectEvidenceArtistIds(
+function deriveArtistSuggestions(
   albumResults: readonly unknown[],
-  songResults: readonly unknown[]
-): Set<string> {
-  const ids = new Set<string>();
-  for (const item of albumResults) {
-    if (!isRecord(item) || item.wrapperType !== "collection") continue;
-    const artistId = readNumericId(item.artistId);
-    if (artistId) ids.add(artistId);
-  }
-  for (const item of songResults) {
-    if (
-      !isRecord(item) ||
-      item.wrapperType !== "track" ||
-      item.kind !== "song" ||
-      item.isStreamable === false
-    ) {
-      continue;
-    }
-    const artistId = readNumericId(item.artistId);
-    if (artistId) ids.add(artistId);
-  }
-  return ids;
-}
-
-function rankArtistSuggestions(
-  results: readonly unknown[],
-  queryKey: string,
-  evidenceArtistIds: ReadonlySet<string> | null
+  songResults: readonly unknown[],
+  queryKey: string
 ): ArtistSuggestion[] {
-  const seenIds = new Set<string>();
-  const seenNames = new Set<string>();
-  const ranked: Array<{
-    artist: ArtistSuggestion;
-    tier: number;
-    index: number;
-  }> = [];
+  const stats = new Map<
+    string,
+    {
+      artist: ArtistSuggestion;
+      nameKey: string;
+      tier: 0 | 1 | 2;
+      score: number;
+      firstIndex: number;
+    }
+  >();
+  let seenOrder = 0;
 
-  for (let index = 0; index < results.length; index += 1) {
-    const item = results[index];
-    if (!isRecord(item) || item.wrapperType !== "artist") continue;
-
+  const record = (item: unknown, weight: number): void => {
+    if (!isRecord(item)) return;
     const browseId = readNumericId(item.artistId);
     const name = readRequiredString(item, "artistName");
-    if (!browseId || !name) continue;
-    if (evidenceArtistIds !== null && !evidenceArtistIds.has(browseId)) {
-      continue;
-    }
-
+    if (!browseId || !name) return;
     const nameKey = normalizeMatchKey(name);
-    if (seenIds.has(browseId) || seenNames.has(nameKey)) continue;
-    seenIds.add(browseId);
-    seenNames.add(nameKey);
+    if (nameKey === "various artists") return;
 
-    ranked.push({
+    const existing = stats.get(browseId);
+    if (existing) {
+      existing.score += weight;
+      return;
+    }
+    stats.set(browseId, {
       artist: {
         kind: "artist",
         browseId,
         name,
       },
+      nameKey,
       tier: matchTier(nameKey, queryKey),
-      index,
+      score: weight,
+      firstIndex: seenOrder,
     });
+    seenOrder += 1;
+  };
+
+  for (let i = 0; i < albumResults.length; i += 1) {
+    const item = albumResults[i];
+    if (isRecord(item) && item.wrapperType === "collection") {
+      record(item, Math.max(1, ALBUM_FETCH_LIMIT + 2 - i));
+    }
+  }
+  for (let i = 0; i < songResults.length; i += 1) {
+    const item = songResults[i];
+    if (
+      isRecord(item) &&
+      item.wrapperType === "track" &&
+      item.kind === "song" &&
+      item.isStreamable !== false
+    ) {
+      record(item, Math.max(1, SONG_FETCH_LIMIT + 2 - i));
+    }
   }
 
-  ranked.sort((a, b) => a.tier - b.tier || a.index - b.index);
-  return ranked.slice(0, MAX_ARTISTS).map((entry) => entry.artist);
+  const ranked = Array.from(stats.values())
+    .filter((entry) => entry.tier <= 1)
+    .sort(
+      (a, b) =>
+        a.tier - b.tier || b.score - a.score || a.firstIndex - b.firstIndex
+    );
+
+  const out: ArtistSuggestion[] = [];
+  const seenNames = new Set<string>();
+  for (const entry of ranked) {
+    if (seenNames.has(entry.nameKey)) continue;
+    seenNames.add(entry.nameKey);
+    out.push(entry.artist);
+    if (out.length >= MAX_ARTISTS) break;
+  }
+  return out;
 }
 
 interface RankedAlbumGroup {
@@ -519,7 +529,7 @@ type EntityFetchResult =
 async function fetchEntity(
   fetchImpl: typeof fetch,
   query: string,
-  entity: "musicArtist" | "album" | "song",
+  entity: "album" | "song",
   limit: number,
   timeoutMs: number
 ): Promise<EntityFetchResult> {
@@ -589,18 +599,10 @@ export function createSuggester(
     }
 
     const loadPromise = (async (): Promise<SuggestResponse> => {
-      const [artistSettled, albumSettled, songSettled] =
-        await Promise.allSettled([
-          fetchEntity(
-            fetchImpl,
-            query,
-            "musicArtist",
-            ARTIST_FETCH_LIMIT,
-            timeoutMs
-          ),
-          fetchEntity(fetchImpl, query, "album", ALBUM_FETCH_LIMIT, timeoutMs),
-          fetchEntity(fetchImpl, query, "song", SONG_FETCH_LIMIT, timeoutMs),
-        ]);
+      const [albumSettled, songSettled] = await Promise.allSettled([
+        fetchEntity(fetchImpl, query, "album", ALBUM_FETCH_LIMIT, timeoutMs),
+        fetchEntity(fetchImpl, query, "song", SONG_FETCH_LIMIT, timeoutMs),
+      ]);
 
       let degraded = false;
       const readBucket = (
@@ -623,21 +625,15 @@ export function createSuggester(
         return { ok: true, results: settled.value.results };
       };
 
-      const artistBucket = readBucket(artistSettled);
       const albumBucket = readBucket(albumSettled);
       const songBucket = readBucket(songSettled);
-      // Skip the cross-check if album or song fetches failed so partial outages do not wipe valid artists.
-      const evidenceArtistIds =
-        albumBucket.ok && songBucket.ok
-          ? collectEvidenceArtistIds(albumBucket.results, songBucket.results)
-          : null;
 
       const response: SuggestResponse = {
         query,
-        artists: rankArtistSuggestions(
-          artistBucket.results,
-          cacheKey,
-          evidenceArtistIds
+        artists: deriveArtistSuggestions(
+          albumBucket.results,
+          songBucket.results,
+          cacheKey
         ),
         albums: rankAlbumSuggestions(albumBucket.results, cacheKey),
         songs: rankSongSuggestions(songBucket.results, cacheKey),

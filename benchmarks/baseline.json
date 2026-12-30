@@ -1,0 +1,226 @@
+{
+  "generatedAt": "2026-12-30T18:41:35.226Z",
+  "nodeVersion": "v26.15.1",
+  "scenarios": [
+    {
+      "name": "browse_cold_all_vocal",
+      "totalCalls": 53,
+      "httpCalls": 53,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 75756,
+      "byCategory": {
+        "apple_rss": 2,
+        "itunes_lookup_genres": 1,
+        "lrclib_get": 25,
+        "apple_artist_html": 25
+      },
+      "notes": {
+        "songsReturned": 25,
+        "albumsReturned": 25,
+        "artistsReturned": 25,
+        "wastedEarlyPortraits": 0
+      }
+    },
+    {
+      "name": "browse_cold_with_fallbacks",
+      "totalCalls": 57,
+      "httpCalls": 57,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 76039,
+      "byCategory": {
+        "apple_rss": 2,
+        "itunes_lookup_genres": 1,
+        "lrclib_get": 27,
+        "apple_artist_html": 25,
+        "lrclib_search": 2
+      },
+      "notes": {
+        "songsReturned": 25,
+        "albumsReturned": 25,
+        "artistsReturned": 25
+      }
+    },
+    {
+      "name": "browse_cold_plus_play_5_top_songs",
+      "totalCalls": 63,
+      "httpCalls": 58,
+      "ytmusicSpawns": 5,
+      "bytesReceived": 84716,
+      "byCategory": {
+        "apple_rss": 2,
+        "itunes_lookup_genres": 1,
+        "lrclib_get": 30,
+        "apple_artist_html": 25,
+        "ytmusic_spawn": 5
+      },
+      "notes": {
+        "duplicateLrclibGetCalls": 5
+      }
+    },
+    {
+      "name": "browse_warm_restart",
+      "totalCalls": 0,
+      "httpCalls": 0,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 0,
+      "byCategory": {}
+    },
+    {
+      "name": "browse_refresh_after_13h",
+      "totalCalls": 5,
+      "httpCalls": 5,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 26122,
+      "byCategory": {
+        "apple_rss": 2,
+        "itunes_lookup_genres": 1,
+        "apple_artist_html": 2
+      },
+      "notes": {
+        "uncachedNoPhotoRefetches": 2
+      }
+    },
+    {
+      "name": "suggest_typing_session_2_searches",
+      "totalCalls": 27,
+      "httpCalls": 27,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 6825,
+      "byCategory": {
+        "itunes_search_artist": 9,
+        "itunes_search_album": 9,
+        "itunes_search_song": 9
+      },
+      "notes": {
+        "clientSuggestRequests": 10,
+        "distinctQueries": 9,
+        "threeLetterPlusQueries": 7
+      }
+    },
+    {
+      "name": "artist_cold_with_photo",
+      "totalCalls": 3,
+      "httpCalls": 3,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 586,
+      "byCategory": {
+        "itunes_lookup_artist": 1,
+        "apple_artist_301": 1,
+        "apple_artist_html": 1
+      }
+    },
+    {
+      "name": "artist_no_photo_3_visits",
+      "totalCalls": 7,
+      "httpCalls": 7,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 607,
+      "byCategory": {
+        "itunes_lookup_artist": 1,
+        "apple_artist_301": 3,
+        "apple_artist_html": 3
+      },
+      "notes": {
+        "expectedIfCached": 2
+      }
+    },
+    {
+      "name": "artist_cold_5_concurrent",
+      "totalCalls": 11,
+      "httpCalls": 11,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 1162,
+      "byCategory": {
+        "itunes_lookup_artist": 1,
+        "apple_artist_301": 5,
+        "apple_artist_html": 5
+      },
+      "notes": {
+        "expectedWithSingleFlight": 2
+      }
+    },
+    {
+      "name": "ttl_churn_every_2h_for_24h",
+      "totalCalls": 62,
+      "httpCalls": 62,
+      "ytmusicSpawns": 0,
+      "bytesReceived": 38064,
+      "byCategory": {
+        "itunes_lookup_album": 12,
+        "itunes_lookup_artist": 12,
+        "apple_artist_301": 1,
+        "apple_artist_html": 1,
+        "itunes_search_artist": 12,
+        "itunes_search_album": 12,
+        "itunes_search_song": 12
+      },
+      "notes": {
+        "visitsPerEntity": 12,
+        "expectedWith24hTtlOnly": 7,
+        "expectedWithTtlPlusLinkAnd2Entity": 5
+      }
+    },
+    {
+      "name": "play_key_fragmentation_4_queries",
+      "totalCalls": 6,
+      "httpCalls": 3,
+      "ytmusicSpawns": 3,
+      "bytesReceived": 6111,
+      "byCategory": {
+        "ytmusic_spawn": 3,
+        "lrclib_get": 3
+      },
+      "notes": {
+        "note": "same canonical song returned for all 4 queries"
+      }
+    }
+  ],
+  "staticAudit": {
+    "duplicateCssFontImports": [
+      "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap (play.css, search-header.css)"
+    ],
+    "cssFontImportCount": 3,
+    "responses": [
+      {
+        "path": "/search",
+        "status": 200,
+        "cacheControl": null,
+        "etag": null,
+        "contentEncoding": null,
+        "bytes": 91451
+      },
+      {
+        "path": "/style/play.css",
+        "status": 200,
+        "cacheControl": "public, max-age=3600",
+        "etag": null,
+        "contentEncoding": null,
+        "bytes": 21566
+      },
+      {
+        "path": "/script/search-header.js",
+        "status": 200,
+        "cacheControl": "public, max-age=3600",
+        "etag": null,
+        "contentEncoding": null,
+        "bytes": 14672
+      },
+      {
+        "path": "/api/suggest?q=Laufey",
+        "status": 200,
+        "cacheControl": "private, max-age=300",
+        "etag": null,
+        "contentEncoding": null,
+        "bytes": 761
+      }
+    ]
+  },
+  "pythonColdImport": {
+    "runsMs": [
+      615.5,
+      667.6,
+      657.8
+    ],
+    "medianMs": 657.8
+  }
+}

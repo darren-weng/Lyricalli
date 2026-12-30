@@ -63,8 +63,8 @@ test("short queries return empty without calling upstream", async () => {
     songs: [],
     degraded: false,
   });
-  assert.deepEqual(await getSuggestions("  a  "), {
-    query: "a",
+  assert.deepEqual(await getSuggestions("  ab  "), {
+    query: "ab",
     artists: [],
     albums: [],
     songs: [],
@@ -73,7 +73,7 @@ test("short queries return empty without calling upstream", async () => {
   assert.equal(calls, 0);
 });
 
-test("issues 3 entity requests and drops malformed records", async () => {
+test("issues 2 entity requests and drops malformed records", async () => {
   const seenEntities: string[] = [];
   const { getSuggestions } = createTestDeps(async (input) => {
     const parsed = new URL(urlOf(input));
@@ -154,11 +154,7 @@ test("issues 3 entity requests and drops malformed records", async () => {
   });
 
   const result = await getSuggestions("  Laufey  ");
-  assert.deepEqual(seenEntities.sort(), [
-    "album:8",
-    "musicArtist:6",
-    "song:10",
-  ]);
+  assert.deepEqual(seenEntities.sort(), ["album:8", "song:10"]);
   assert.deepEqual(result, {
     query: "Laufey",
     artists: [
@@ -200,7 +196,7 @@ test("issues 3 entity requests and drops malformed records", async () => {
   });
 });
 
-test("dedupes artists by id and exact name, filters uncorroborated artists, keeps Apple popularity order, and omits portrait fields", async () => {
+test("derives artists from album and song buckets, filters Various Artists and tier-2 noise, and omits portrait fields", async () => {
   const { getSuggestions } = createTestDeps(async (input) => {
     const entity = new URL(urlOf(input)).searchParams.get("entity");
     if (entity === "album") {
@@ -214,59 +210,69 @@ test("dedupes artists by id and exact name, filters uncorroborated artists, keep
             artistId: 2,
             artistName: "Kendrick Lamar",
           },
-        ],
-      });
-    }
-    if (entity === "song") {
-      return jsonResponse({
-        results: [
           {
-            wrapperType: "track",
-            kind: "song",
-            trackId: 901,
-            trackName: "Track A",
-            artistId: 3,
-            artistName: "Kendrick",
-          },
-          {
-            wrapperType: "track",
-            kind: "song",
-            trackId: 902,
-            trackName: "Track B",
-            artistId: 5,
-            artistName: "Kendrick Scott",
-          },
-          {
-            wrapperType: "track",
-            kind: "song",
-            trackId: 903,
-            trackName: "Blocked Track",
-            isStreamable: false,
-            artistId: 6,
-            artistName: "Kendrick Ghost",
+            wrapperType: "collection",
+            collectionType: "Album",
+            collectionId: 910,
+            collectionName: "Hits",
+            artistId: 88,
+            artistName: "Various Artists",
           },
         ],
       });
     }
     return jsonResponse({
       results: [
-        { wrapperType: "artist", artistId: 1, artistName: "DJ Kendrick" },
-        { wrapperType: "artist", artistId: 2, artistName: "Kendrick Lamar" },
-        { wrapperType: "artist", artistId: 3, artistName: "Kendrick" },
-        { wrapperType: "artist", artistId: 4, artistName: "kendrick" },
-        { wrapperType: "artist", artistId: 3, artistName: "Kendrick Duplicate" },
-        { wrapperType: "artist", artistId: 5, artistName: "Kendrick Scott" },
-        { wrapperType: "artist", artistId: 6, artistName: "Kendrick Ghost" },
-        { wrapperType: "artist", artistId: 99, artistName: "Kendrick Squatter" },
+        {
+          wrapperType: "track",
+          kind: "song",
+          trackId: 901,
+          trackName: "Track A",
+          artistId: 3,
+          artistName: "Kendrick",
+        },
+        {
+          wrapperType: "track",
+          kind: "song",
+          trackId: 902,
+          trackName: "Track B",
+          artistId: 5,
+          artistName: "Kendrick Scott",
+        },
+        {
+          wrapperType: "track",
+          kind: "song",
+          trackId: 904,
+          trackName: "Track C",
+          artistId: 4,
+          artistName: "kendrick",
+        },
+        {
+          wrapperType: "track",
+          kind: "song",
+          trackId: 905,
+          trackName: "Kendrick Tribute",
+          artistId: 77,
+          artistName: "Unrelated Band",
+        },
+        {
+          wrapperType: "track",
+          kind: "song",
+          trackId: 903,
+          trackName: "Blocked Track",
+          isStreamable: false,
+          artistId: 6,
+          artistName: "Kendrick Ghost",
+        },
       ],
     });
   });
 
   const first = await getSuggestions("Kendrick");
   assert.deepEqual(first.artists, [
-    { kind: "artist", browseId: "2", name: "Kendrick Lamar" },
     { kind: "artist", browseId: "3", name: "Kendrick" },
     { kind: "artist", browseId: "5", name: "Kendrick Scott" },
+    { kind: "artist", browseId: "2", name: "Kendrick Lamar" },
   ]);
   for (const artist of first.artists) {
     assert.equal("thumbnailUrl" in artist, false);
@@ -504,7 +510,7 @@ test("caches completed queries and coalesces concurrent in-flight requests", asy
     getSuggestions("  sade  "),
   ]);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
   if (release === null) throw new Error("Expected release handle");
   const finish: () => void = release;
   finish();
@@ -517,7 +523,7 @@ test("caches completed queries and coalesces concurrent in-flight requests", asy
 
   const cached = await getSuggestions("SADE");
   assert.equal(cached.query, "SADE");
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
 });
 
 test("partial failure keeps surviving buckets, marks degraded, and skips caching", async () => {
@@ -530,11 +536,6 @@ test("partial failure keeps surviving buckets, marks degraded, and skips caching
     if (entity === "album" && failAlbums) {
       throw new Error("network timeout");
     }
-    if (entity === "musicArtist") {
-      return jsonResponse({
-        results: [{ wrapperType: "artist", artistId: 9, artistName: "Daft Punk" }],
-      });
-    }
     if (entity === "album") {
       return jsonResponse({
         results: [
@@ -543,25 +544,37 @@ test("partial failure keeps surviving buckets, marks degraded, and skips caching
             collectionType: "Album",
             collectionId: 90,
             collectionName: "Discovery",
+            artistId: 9,
             artistName: "Daft Punk",
           },
         ],
       });
     }
-    return jsonResponse({ results: [] });
+    return jsonResponse({
+      results: [
+        {
+          wrapperType: "track",
+          kind: "song",
+          trackId: 91,
+          trackName: "One More Time",
+          artistId: 9,
+          artistName: "Daft Punk",
+        },
+      ],
+    });
   });
 
   const degraded = await getSuggestions("Daft Punk");
   assert.equal(degraded.degraded, true);
   assert.equal(degraded.artists.length, 1);
   assert.equal(degraded.albums.length, 0);
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
 
   failAlbums = false;
   const recovered = await getSuggestions("Daft Punk");
   assert.equal(recovered.degraded, false);
   assert.equal(recovered.albums[0]?.title, "Discovery");
-  assert.equal(calls, 6);
+  assert.equal(calls, 4);
 });
 
 test("HTTP 429 triggers Retry-After cooldown until expiry", async () => {
@@ -587,14 +600,14 @@ test("HTTP 429 triggers Retry-After cooldown until expiry", async () => {
     songs: [],
     degraded: true,
   });
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
 
   currentTime = 12_999;
   const duringCooldown = await getSuggestions("Drake");
   assert.equal(duringCooldown.degraded, true);
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
 
   currentTime = 13_000;
   await getSuggestions("Drake");
-  assert.equal(calls, 6);
+  assert.equal(calls, 4);
 });

@@ -796,3 +796,60 @@ test("getArtist rejects when the iTunes lookup returns a non-OK status", async (
     /HTTP 502/
   );
 });
+
+test("getArtist passes sanitized artistLinkUrl to portrait fetch and falls back when unsafe", async () => {
+  const seenUrls: string[] = [];
+  const withSafeLink = await getArtist(LAUFEY_ID, {
+    fetchImpl: createMockFetch(async (url) => {
+      seenUrls.push(url);
+      if (url.includes("itunes.apple.com/lookup")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                wrapperType: "artist",
+                artistId: Number(LAUFEY_ID),
+                artistName: "Laufey",
+                artistLinkUrl: `https://music.apple.com/us/artist/laufey/${LAUFEY_ID}?uo=4`,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("<html><head></head></html>", { status: 200 });
+    }),
+  });
+  assert.equal(withSafeLink.image.kind, "none");
+  assert.equal(
+    seenUrls[1],
+    `https://music.apple.com/us/artist/laufey/${LAUFEY_ID}`
+  );
+
+  const unsafeSeen: string[] = [];
+  await getArtist(KENDRICK_ID, {
+    fetchImpl: createMockFetch(async (url) => {
+      unsafeSeen.push(url);
+      if (url.includes("itunes.apple.com/lookup")) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                wrapperType: "artist",
+                artistId: Number(KENDRICK_ID),
+                artistName: "Kendrick Lamar",
+                artistLinkUrl: "https://evil.example/us/artist/kendrick/1",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("<html><head></head></html>", { status: 200 });
+    }),
+  });
+  assert.equal(
+    unsafeSeen[1],
+    `https://music.apple.com/us/artist/${KENDRICK_ID}`
+  );
+});

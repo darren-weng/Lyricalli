@@ -12,7 +12,7 @@ export interface FetchArtistPortraitsOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   concurrency?: number;
-  cache?: TtlCache<ArtistPhotoPortrait>;
+  cache?: TtlCache<ArtistPortrait>;
   artistUrls?: ReadonlyMap<string, string>;
 }
 
@@ -22,22 +22,28 @@ const DEFAULT_PORTRAIT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PORTRAIT_HEAD_BYTES = 128 * 1024;
 const HEAD_CLOSE_RE = /<\/head\s*>/i;
 
-function isArtistPhotoPortrait(value: unknown): value is ArtistPhotoPortrait {
+function isArtistPortrait(value: unknown): value is ArtistPortrait {
+  if (!isRecord(value)) return false;
+  if (value.kind === "none") return true;
   return (
-    isRecord(value) &&
     value.kind === "photo" &&
     typeof value.url === "string" &&
     typeof value.fallbackUrl === "string"
   );
 }
 
-export const defaultPortraitCache = createTtlCache<ArtistPhotoPortrait>({
+export const defaultPortraitCache = createTtlCache<ArtistPortrait>({
   defaultTtlMs: DEFAULT_PORTRAIT_CACHE_TTL_MS,
   maxEntries: 500,
   filePath: getDefaultCacheFile("artist-portraits.json"),
-  validate: isArtistPhotoPortrait,
+  validate: isArtistPortrait,
   flushDebounceMs: 50,
 });
+
+const inFlightByCache = new WeakMap<
+  TtlCache<ArtistPortrait>,
+  Map<string, Promise<ArtistPortrait>>
+>();
 
 const APPLE_ID_RE = /^\d+$/;
 const APPLE_ARTWORK_HOST_RE = /^is\d+-ssl\.mzstatic\.com$/i;
@@ -251,12 +257,12 @@ async function readResponseHead(response: Response): Promise<string> {
   return html;
 }
 
-export async function fetchArtistPortrait(
+async function fetchArtistPortraitWithStatus(
   browseId: string,
   fetchImpl: typeof fetch,
   timeoutMs = DEFAULT_PORTRAIT_TIMEOUT_MS,
   directUrl?: string
-): Promise<ArtistPortrait> {
+): Promise<{ portrait: ArtistPortrait; cacheable: boolean }> {
   const safeDirectUrl = directUrl ? sanitizeAppleArtistDirectUrl(directUrl) : "";
   const url =
     safeDirectUrl !== ""
@@ -267,13 +273,86 @@ export async function fetchArtistPortrait(
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
-      return { kind: "none" };
+      return { portrait: { kind: "none" }, cacheable: false };
     }
     const html = await readResponseHead(response);
-    return parseArtistPortrait(html);
+    return { portrait: parseArtistPortrait(html), cacheable: true };
   } catch {
-    return { kind: "none" };
+    return { portrait: { kind: "none" }, cacheable: false };
   }
+}
+
+export async function fetchArtistPortrait(
+  browseId: string,
+  fetchImpl: typeof fetch,
+  timeoutMs = DEFAULT_PORTRAIT_TIMEOUT_MS,
+  directUrl?: string
+): Promise<ArtistPortrait> {
+  const result = await fetchArtistPortraitWithStatus(
+    browseId,
+    fetchImpl,
+    timeoutMs,
+    directUrl
+  );
+  return result.portrait;
+}
+
+export async function resolveArtistPortrait(
+  browseId: string,
+  options?: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    cache?: TtlCache<ArtistPortrait>;
+    directUrl?: string;
+    flush?: boolean;
+  }
+): Promise<ArtistPortrait> {
+  const fetchImpl = options?.fetchImpl ?? upstreamFetch;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_PORTRAIT_TIMEOUT_MS;
+  const cache = options?.cache;
+  const directUrl = options?.directUrl;
+
+  if (!cache) {
+    return fetchArtistPortrait(browseId, fetchImpl, timeoutMs, directUrl);
+  }
+
+  const cached = cache.get(browseId);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  let cacheInFlight = inFlightByCache.get(cache);
+  if (!cacheInFlight) {
+    cacheInFlight = new Map<string, Promise<ArtistPortrait>>();
+    inFlightByCache.set(cache, cacheInFlight);
+  }
+
+  const existing = cacheInFlight.get(browseId);
+  if (existing !== undefined) {
+    return existing;
+  }
+
+  const promise = fetchArtistPortraitWithStatus(
+    browseId,
+    fetchImpl,
+    timeoutMs,
+    directUrl
+  )
+    .then(({ portrait, cacheable }) => {
+      if (cacheable) {
+        cache.set(browseId, portrait);
+        if (options?.flush !== false) {
+          cache.flushSync();
+        }
+      }
+      return portrait;
+    })
+    .finally(() => {
+      cacheInFlight.delete(browseId);
+    });
+
+  cacheInFlight.set(browseId, promise);
+  return promise;
 }
 
 function clampConcurrency(concurrency?: number): number {
@@ -308,7 +387,9 @@ export async function fetchArtistPortraits(
   for (const artistId of validUniqueIds) {
     const cached = cache?.get(artistId);
     if (cached !== undefined) {
-      portraits.set(artistId, cached);
+      if (cached.kind === "photo") {
+        portraits.set(artistId, cached);
+      }
     } else {
       idsToFetch.push(artistId);
     }
@@ -332,15 +413,15 @@ export async function fetchArtistPortraits(
       if (artistId === undefined) {
         return;
       }
-      const portrait = await fetchArtistPortrait(
-        artistId,
+      const portrait = await resolveArtistPortrait(artistId, {
         fetchImpl,
         timeoutMs,
-        artistUrls?.get(artistId)
-      );
+        cache,
+        directUrl: artistUrls?.get(artistId),
+        flush: false,
+      });
       if (portrait.kind === "photo") {
         portraits.set(artistId, portrait);
-        cache?.set(artistId, portrait);
       }
     }
   }

@@ -1,7 +1,7 @@
 import {
   DEFAULT_PORTRAIT_TIMEOUT_MS,
   defaultPortraitCache,
-  fetchArtistPortrait,
+  resolveArtistPortrait,
   type ArtistPortrait,
 } from "./artist-portrait";
 import { upstreamFetch } from "./http-client";
@@ -13,7 +13,11 @@ import {
   upgradeThumbnailUrl,
 } from "./search";
 import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
-import { APPLE_IMAGE_HOST_SUFFIXES, sanitizeHttpsImageUrl } from "./url-safety";
+import {
+  APPLE_IMAGE_HOST_SUFFIXES,
+  sanitizeAppleArtistDirectUrl,
+  sanitizeHttpsImageUrl,
+} from "./url-safety";
 
 export type ArtistImage =
   | ArtistPortrait
@@ -41,10 +45,12 @@ export interface ArtistDeps {
 }
 
 const DEFAULT_LOOKUP_TIMEOUT_MS = 15_000;
-const ARTIST_CACHE_TTL_MS = 60 * 60 * 1000;
+const ARTIST_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const DEDUPE_WINDOW_MS = 18 * 30 * 24 * 60 * 60 * 1000;
 
-type ArtistDiscography = Omit<ArtistDetail, "image">;
+type ArtistDiscography = Omit<ArtistDetail, "image"> & {
+  artistUrl?: string;
+};
 
 function isArtistDiscography(value: unknown): value is ArtistDiscography {
   return (
@@ -82,7 +88,10 @@ export function isValidArtistBrowseId(value: string): boolean {
 }
 
 export function hasCachedArtist(browseId: string): boolean {
-  return defaultDiscographyCache.get(browseId) !== undefined;
+  return (
+    defaultDiscographyCache.get(browseId) !== undefined &&
+    defaultPortraitCache.get(browseId) !== undefined
+  );
 }
 
 export function normalizeYear(raw: string): string | null {
@@ -305,11 +314,31 @@ export function parseArtistDiscography(
   };
 }
 
+function extractArtistLinkUrl(
+  raw: unknown,
+  requestedArtistId: string
+): string {
+  if (!isRecord(raw) || !Array.isArray(raw.results)) {
+    return "";
+  }
+  for (const item of raw.results) {
+    if (
+      isRecord(item) &&
+      item.wrapperType === "artist" &&
+      readNumericId(item.artistId) === requestedArtistId &&
+      typeof item.artistLinkUrl === "string"
+    ) {
+      return sanitizeAppleArtistDirectUrl(item.artistLinkUrl);
+    }
+  }
+  return "";
+}
+
 async function fetchArtistDiscography(
   browseId: string,
   fetchImpl: typeof fetch,
   timeoutMs: number
-): Promise<Omit<ArtistDetail, "image">> {
+): Promise<ArtistDiscography> {
   const url = `https://itunes.apple.com/lookup?id=${encodeURIComponent(browseId)}&entity=album&limit=200&country=us`;
   const response = await fetchImpl(url, {
     signal: AbortSignal.timeout(timeoutMs),
@@ -320,7 +349,9 @@ async function fetchArtistDiscography(
     );
   }
   const parsed: unknown = await response.json();
-  return parseArtistDiscography(parsed, browseId);
+  const discography = parseArtistDiscography(parsed, browseId);
+  const artistUrl = extractArtistLinkUrl(parsed, browseId);
+  return artistUrl !== "" ? { ...discography, artistUrl } : discography;
 }
 
 export async function getArtist(
@@ -340,31 +371,29 @@ export async function getArtist(
   const loadDiscography = () =>
     fetchArtistDiscography(browseId, fetchImpl, lookupTimeoutMs);
 
-  const loadPortrait = async (): Promise<ArtistPortrait> => {
-    if (useCache) {
-      const cached = defaultPortraitCache.get(browseId);
-      if (cached !== undefined) {
-        return cached;
-      }
-    }
-    const portrait = await fetchArtistPortrait(
-      browseId,
-      fetchImpl,
-      portraitTimeoutMs
-    );
-    if (useCache && portrait.kind === "photo") {
-      defaultPortraitCache.set(browseId, portrait);
-      defaultPortraitCache.flushSync();
-    }
-    return portrait;
-  };
+  const cachedPortrait = useCache
+    ? defaultPortraitCache.get(browseId)
+    : undefined;
+  let discography: ArtistDiscography;
+  let portrait: ArtistPortrait;
 
-  const [discography, portrait] = await Promise.all([
-    useCache
-      ? defaultDiscographyCache.getOrLoad(browseId, loadDiscography)
-      : loadDiscography(),
-    loadPortrait(),
-  ]);
+  if (cachedPortrait !== undefined) {
+    discography = useCache
+      ? await defaultDiscographyCache.getOrLoad(browseId, loadDiscography)
+      : await loadDiscography();
+    portrait = cachedPortrait;
+  } else {
+    // Wait for iTunes lookup first so artistLinkUrl skips the bare /us/artist/<id> 301 redirect.
+    discography = useCache
+      ? await defaultDiscographyCache.getOrLoad(browseId, loadDiscography)
+      : await loadDiscography();
+    portrait = await resolveArtistPortrait(browseId, {
+      fetchImpl,
+      timeoutMs: portraitTimeoutMs,
+      cache: useCache ? defaultPortraitCache : undefined,
+      directUrl: discography.artistUrl,
+    });
+  }
 
   let image: ArtistImage = portrait;
   if (image.kind === "none") {
@@ -381,7 +410,9 @@ export async function getArtist(
   }
 
   return {
-    ...discography,
+    browseId: discography.browseId,
+    name: discography.name,
+    albums: discography.albums,
     image,
   };
 }

@@ -1,7 +1,7 @@
 import { upstreamFetch } from "./http-client";
 import { ConcurrencyLimitError, createConcurrencyGate } from "./limits";
 import { runYtMusicScript } from "./ytmusic-runner";
-import { createTtlCache, getDefaultCacheFile } from "./ttl-cache";
+import { createTtlCache, getDefaultCacheFile, type TtlCache } from "./ttl-cache";
 import {
   YOUTUBE_IMAGE_HOST_SUFFIXES,
   isValidYouTubeVideoId,
@@ -16,6 +16,28 @@ const ytMusicConcurrencyGate = createConcurrencyGate(
 
 function normalizeTrackKey(track: string): string {
   return track.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function normalizePairKey(title: string, artist: string): string {
+  return `${normalizeTrackKey(artist)}::${normalizeTrackKey(title)}`;
+}
+
+function canonicalSongKey(
+  title: string,
+  artist: string,
+  durationSeconds: number
+): string {
+  return `canonical:${normalizePairKey(title, artist)}::${Math.round(durationSeconds)}`;
+}
+
+function isLrclibPayload(value: unknown): value is LrclibPayload {
+  return (
+    isRecord(value) &&
+    (value.syncedLyrics === undefined || typeof value.syncedLyrics === "string") &&
+    (value.albumName === undefined || typeof value.albumName === "string") &&
+    (value.duration === undefined ||
+      (typeof value.duration === "number" && Number.isFinite(value.duration)))
+  );
 }
 
 function isMusicData(value: unknown): value is MusicData {
@@ -53,15 +75,24 @@ const defaultMusicDataCache = createTtlCache<MusicData>({
 
 const defaultLyricsCache = createTtlCache<SongData>({
   defaultTtlMs: DEFAULT_MEDIA_CACHE_TTL_MS,
-  maxEntries: 200,
+  maxEntries: 400,
   filePath: getDefaultCacheFile("lyrics.json"),
   validate: isSongData,
+  flushDebounceMs: 500,
+});
+
+const defaultLrclibPayloadCache = createTtlCache<LrclibPayload>({
+  defaultTtlMs: DEFAULT_MEDIA_CACHE_TTL_MS,
+  maxEntries: 100,
+  filePath: getDefaultCacheFile("lrclib-probes.json"),
+  validate: isLrclibPayload,
   flushDebounceMs: 500,
 });
 
 export function flushMediaCaches(): void {
   defaultMusicDataCache.flushSync();
   defaultLyricsCache.flushSync();
+  defaultLrclibPayloadCache.flushSync();
 }
 
 const HIRAGANA_RE = /[\u3040-\u309F]/;
@@ -152,7 +183,7 @@ export class LrclibRateLimitError extends Error {
   }
 }
 
-interface LrclibPayload {
+export interface LrclibPayload {
   trackName?: string;
   artistName?: string;
   albumName?: string;
@@ -160,6 +191,28 @@ interface LrclibPayload {
   instrumental?: boolean;
   plainLyrics?: string;
   syncedLyrics?: string;
+}
+
+export function canReuseLrclibPayload(
+  payload: LrclibPayload,
+  expectedDurationSeconds: number
+): boolean {
+  const synced = payload.syncedLyrics?.trim() ?? "";
+  if (synced === "") {
+    return false;
+  }
+  const album = payload.albumName?.trim() ?? "";
+  if (album === "" || album === "-") {
+    return false;
+  }
+  if (
+    typeof payload.duration !== "number" ||
+    !Number.isFinite(payload.duration) ||
+    !Number.isFinite(expectedDurationSeconds)
+  ) {
+    return false;
+  }
+  return Math.abs(payload.duration - expectedDurationSeconds) <= 2;
 }
 
 const SYNCED_LINE_RE = /^\[(\d{2,}):(\d{2}(?:\.\d{1,3})?)\]\s?(.*)$/;
@@ -285,7 +338,11 @@ function parseLrclibSearchResult(raw: unknown): LrclibSearchResult | null {
 
 export async function probeSongVocalViaGet(
   params: { trackName: string; artistName: string },
-  options?: { timeoutMs?: number; fetchImpl?: typeof fetch }
+  options?: {
+    timeoutMs?: number;
+    fetchImpl?: typeof fetch;
+    payloadCache?: TtlCache<LrclibPayload>;
+  }
 ): Promise<"vocal" | "unknown"> {
   const query = `track_name=${encodeURIComponent(params.trackName)}&artist_name=${encodeURIComponent(params.artistName)}`;
   const url = `${rootUrl}get?${query}`;
@@ -306,6 +363,25 @@ export async function probeSongVocalViaGet(
   const rawJson: unknown = await response.json();
   const parsed = parseLrclibSearchResult(rawJson);
   if (parsed !== null && !parsed.instrumental && parsed.hasLyrics) {
+    const targetCache =
+      options?.payloadCache ??
+      (options?.fetchImpl === undefined ? defaultLrclibPayloadCache : undefined);
+    if (targetCache) {
+      try {
+        const payload = parseLrclibPayload(rawJson);
+        if (
+          payload.duration !== undefined &&
+          canReuseLrclibPayload(payload, payload.duration)
+        ) {
+          targetCache.set(
+            normalizePairKey(params.trackName, params.artistName),
+            payload
+          );
+        }
+      } catch {
+        // Ignore payload parse errors during vocal probing so the verdict still succeeds.
+      }
+    }
     return "vocal";
   }
   return "unknown";
@@ -399,35 +475,55 @@ export async function getLyrics(track: string): Promise<SongData> {
      */
 
     const musicData = await getMusicData(track);
-
-    const url =
-      rootUrl +
-      "get?track_name=" +
-      encodeURIComponent(musicData[0]) +
-      "&artist_name=" +
-      encodeURIComponent(musicData[1]) +
-      "&album_name=" +
-      encodeURIComponent(musicData[2]) +
-      "&duration=" +
-      musicData[3];
-
-    const response = await upstreamFetch(url, {
-      ...buildFetchOptions(),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok) {
-      if (response.status === 429) {
-        throw new Error(
-          `LRCLIB rate limit exceeded (HTTP 429) for "${musicData[0]}" by "${musicData[1]}"`
-        );
-      }
-      throw new Error(
-        `LRCLIB request failed with HTTP ${response.status} ${response.statusText}`
-      );
+    const canonicalKey = canonicalSongKey(
+      musicData[0],
+      musicData[1],
+      musicData[3]
+    );
+    const aliased = defaultLyricsCache.get(canonicalKey);
+    if (aliased !== undefined) {
+      return aliased;
     }
 
-    const rawJson: unknown = await response.json();
-    const payload = parseLrclibPayload(rawJson);
+    const pairKey = normalizePairKey(musicData[0], musicData[1]);
+    const probedPayload = defaultLrclibPayloadCache.get(pairKey);
+    let payload: LrclibPayload;
+
+    if (
+      probedPayload !== undefined &&
+      canReuseLrclibPayload(probedPayload, musicData[3])
+    ) {
+      payload = probedPayload;
+    } else {
+      const url =
+        rootUrl +
+        "get?track_name=" +
+        encodeURIComponent(musicData[0]) +
+        "&artist_name=" +
+        encodeURIComponent(musicData[1]) +
+        "&album_name=" +
+        encodeURIComponent(musicData[2]) +
+        "&duration=" +
+        musicData[3];
+
+      const response = await upstreamFetch(url, {
+        ...buildFetchOptions(),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) {
+        if (response.status === 429) {
+          throw new Error(
+            `LRCLIB rate limit exceeded (HTTP 429) for "${musicData[0]}" by "${musicData[1]}"`
+          );
+        }
+        throw new Error(
+          `LRCLIB request failed with HTTP ${response.status} ${response.statusText}`
+        );
+      }
+
+      const rawJson: unknown = await response.json();
+      payload = parseLrclibPayload(rawJson);
+    }
 
     const syncedLines = payload.syncedLyrics
       ? parseSyncedLyrics(payload.syncedLyrics)
@@ -463,7 +559,7 @@ export async function getLyrics(track: string): Promise<SongData> {
       lyrics = { kind: "unsynced", lines };
     }
 
-    return {
+    const songData: SongData = {
       youtubeUrl: buildYoutubeEmbedUrl(musicData[4]),
       thumbnailUrl: sanitizeHttpsImageUrl(
         musicData[5],
@@ -480,6 +576,8 @@ export async function getLyrics(track: string): Promise<SongData> {
         ? { instrumental: payload.instrumental }
         : {}),
     };
+    defaultLyricsCache.set(canonicalKey, songData);
+    return songData;
   });
 }
 

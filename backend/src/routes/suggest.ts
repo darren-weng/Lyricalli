@@ -24,7 +24,7 @@ function writeJson(
   const body = Buffer.from(JSON.stringify(payload), "utf8");
   const cacheControl = payload.degraded
     ? "no-store"
-    : "private, max-age=300";
+    : "private, max-age=3600";
   res.writeHead(200, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": String(body.byteLength),
