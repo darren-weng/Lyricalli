@@ -12,14 +12,8 @@
 <%- include("partials/search-header", { brandHref: "/" }) %>
 
     <main class="play-main">
-      <div id="statsContainer">
-        <div id="comboCounter"></div>
-        <div id="totalPointsOutput"></div>
-        <div id="accuracyOutput"></div>
-        <button type="button" id="restartBtn">Restart</button>
-      </div>
-
-      <div id="content-container">
+      <div class="play-stage-row">
+        <div id="content-container">
       <input
         type="text"
         id="charInput"
@@ -48,10 +42,63 @@
         </div>
         <div id="skipIntro">[music] (press space to skip)</div>
       </div>
-    </div>
+        </div>
+
+        <aside id="statsContainer" class="stats-rail" aria-label="Live stats">
+          <div class="rail-header">
+            <div class="metric-block">
+              <div class="metric-label">score</div>
+              <div id="totalPointsOutput" class="metric-score">0</div>
+            </div>
+          </div>
+
+          <div class="rail-plot-wrap">
+            <div class="rail-plot-top">
+              <div class="col-readout">
+                <span class="col-label-combo">combo</span>
+                <span id="comboCounter" class="col-value-combo">0</span>
+              </div>
+              <div class="col-readout is-right">
+                <span class="col-label-acc">acc</span>
+                <span id="accuracyOutput" class="col-value-acc">100%</span>
+              </div>
+            </div>
+
+            <div class="rail-plot" aria-hidden="true">
+              <span class="plot-gridline plot-gridline-mid"></span>
+
+              <div class="combo-slot">
+                <span class="combo-y-label at-top">30</span>
+                <span class="combo-y-label at-mid">15</span>
+                <span class="combo-y-label at-bot">0</span>
+                <div class="combo-track">
+                  <div id="comboFill" class="combo-fill"></div>
+                  <div id="comboCapTick" class="combo-cap-tick" hidden></div>
+                </div>
+              </div>
+
+              <div class="acc-slot">
+                <div class="acc-track">
+                  <div id="accFill" class="acc-fill"></div>
+                  <div id="accMarker" class="acc-marker"></div>
+                </div>
+                <span class="acc-y-label at-top">100%</span>
+                <span class="acc-y-label at-mid">50%</span>
+                <span class="acc-y-label at-bot">0%</span>
+              </div>
+            </div>
+
+            <div class="rail-plot-footer">
+              <span id="comboStatus" class="foot-combo">0/30</span>
+              <span class="foot-acc"></span>
+            </div>
+          </div>
+        </aside>
+      </div>
 
       <button type="button" id="finishBtn" hidden>Finish</button>
 
+      <button type="button" id="restartBtn" class="restart-btn-sr">Restart</button>
       <p class="restart-hint"><kbd>tab &gt; enter</kbd> - restart</p>
 
       <section id="results-panel" class="results-panel" aria-label="Song results" hidden>

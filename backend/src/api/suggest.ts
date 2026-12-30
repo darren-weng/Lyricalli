@@ -10,10 +10,6 @@ import {
   shouldReplaceAlbum,
   type AlbumCandidate,
 } from "./artist";
-import {
-  defaultPortraitCache,
-  type ArtistPhotoPortrait,
-} from "./artist-portrait";
 import { upstreamFetch } from "./http-client";
 import {
   isRecord,
@@ -28,8 +24,6 @@ export type ArtistSuggestion = {
   kind: "artist";
   browseId: string;
   name: string;
-  thumbnailUrl: string;
-  fallbackThumbnailUrl: string;
 };
 
 export type AlbumSuggestion = {
@@ -70,7 +64,6 @@ export interface SuggestResponse {
 export interface SuggestDeps {
   fetchImpl?: typeof fetch;
   cache?: TtlCache<SuggestResponse>;
-  portraitCache?: Pick<TtlCache<ArtistPhotoPortrait>, "get">;
   now?: () => number;
   timeoutMs?: number;
 }
@@ -111,8 +104,7 @@ function isArtistSuggestion(value: unknown): value is ArtistSuggestion {
     typeof value.browseId === "string" &&
     isValidAppleId(value.browseId) &&
     typeof value.name === "string" &&
-    typeof value.thumbnailUrl === "string" &&
-    typeof value.fallbackThumbnailUrl === "string"
+    !("thumbnailUrl" in value || "fallbackThumbnailUrl" in value)
   );
 }
 
@@ -271,8 +263,6 @@ function rankArtistSuggestions(
         kind: "artist",
         browseId,
         name,
-        thumbnailUrl: "",
-        fallbackThumbnailUrl: "",
       },
       tier: matchTier(nameKey, queryKey),
       index,
@@ -546,36 +536,11 @@ async function fetchEntity(
   return { ok: true, results: parsed.results };
 }
 
-function hydrateArtistPortraits(
-  response: SuggestResponse,
-  query: string,
-  portraitCache: Pick<TtlCache<ArtistPhotoPortrait>, "get">
-): SuggestResponse {
-  // Always re-read portraits so newly fetched photos show up without invalidating suggestions.json.
-  const artists = response.artists.map((artist) => {
-    const portrait = portraitCache.get(artist.browseId);
-    if (portrait) {
-      return {
-        ...artist,
-        thumbnailUrl: portrait.url,
-        fallbackThumbnailUrl: portrait.fallbackUrl,
-      };
-    }
-    return {
-      ...artist,
-      thumbnailUrl: "",
-      fallbackThumbnailUrl: "",
-    };
-  });
-  return { ...response, query, artists };
-}
-
 export function createSuggester(
   deps?: SuggestDeps
 ): (rawQuery: string) => Promise<SuggestResponse> {
   const fetchImpl = deps?.fetchImpl ?? upstreamFetch;
   const cache = deps?.cache ?? defaultSuggestCache;
-  const portraitCache = deps?.portraitCache ?? defaultPortraitCache;
   const now = deps?.now ?? Date.now;
   const timeoutMs = deps?.timeoutMs ?? SUGGEST_TIMEOUT_MS;
 
@@ -597,13 +562,13 @@ export function createSuggester(
     const cacheKey = query.toLowerCase();
     const cached = cache.get(cacheKey);
     if (cached !== undefined) {
-      return hydrateArtistPortraits(cached, query, portraitCache);
+      return { ...cached, query };
     }
 
     const existing = inFlight.get(cacheKey);
     if (existing !== undefined) {
       const shared = await existing;
-      return hydrateArtistPortraits(shared, query, portraitCache);
+      return { ...shared, query };
     }
 
     if (now() < rateLimitedUntil) {
@@ -680,8 +645,7 @@ export function createSuggester(
 
     inFlight.set(cacheKey, loadPromise);
     try {
-      const fresh = await loadPromise;
-      return hydrateArtistPortraits(fresh, query, portraitCache);
+      return await loadPromise;
     } finally {
       inFlight.delete(cacheKey);
     }

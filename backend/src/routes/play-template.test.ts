@@ -86,15 +86,31 @@ function assertSharedPlayMarkup(html: string): void {
   assert.match(html, /id="clear-search"/, "includes #clear-search button");
   assert.match(html, /<main class="play-main">/, "wraps play area in main.play-main");
 
-  const statsMatch = html.match(
-    /<div id="statsContainer">([\s\S]*?)<\/div>\s*<div id="content-container">/
+  const stageRowIndex = html.indexOf('<div class="play-stage-row">');
+  const contentIndex = html.indexOf('<div id="content-container">');
+  const statsIndex = html.indexOf('<aside id="statsContainer" class="stats-rail" aria-label="Live stats">');
+  const statsEndIndex = html.indexOf("</aside>", statsIndex);
+  assert.ok(stageRowIndex !== -1, "wraps stage in .play-stage-row");
+  assert.ok(
+    stageRowIndex < contentIndex && contentIndex < statsIndex && statsIndex < statsEndIndex,
+    "places #content-container before right-side #statsContainer rail inside .play-stage-row"
   );
-  assert.ok(statsMatch !== null, "renders #statsContainer before #content-container");
-  assert.match(
-    statsMatch[1],
-    /^\s*<div id="comboCounter"><\/div>\s*<div id="totalPointsOutput"><\/div>\s*<div id="accuracyOutput"><\/div>\s*<button type="button" id="restartBtn">Restart<\/button>\s*$/,
-    "keeps exact four direct children inside #statsContainer"
-  );
+
+  const railHtml = html.slice(statsIndex, statsEndIndex);
+  assert.match(railHtml, /id="totalPointsOutput"/, "renders #totalPointsOutput in rail");
+  assert.match(railHtml, /id="comboCounter"/, "renders #comboCounter in rail");
+  assert.match(railHtml, /id="accuracyOutput"/, "renders #accuracyOutput in rail");
+  assert.match(railHtml, /id="comboFill"/, "renders #comboFill in rail");
+  assert.match(railHtml, /id="comboCapTick"/, "renders #comboCapTick in rail");
+  assert.equal(railHtml.includes('id="comboGhost"'), false, "omits #comboGhost from rail");
+  assert.match(railHtml, /id="comboStatus"/, "renders #comboStatus in rail");
+  assert.match(railHtml, /id="accFill"/, "renders #accFill in rail");
+  assert.match(railHtml, /id="accMarker"/, "renders #accMarker in rail");
+  assert.equal(railHtml.includes('id="restartBtn"'), false, "keeps #restartBtn off the rail");
+
+  for (const banned of [/\bSS\b/, /\bS 95\b/, /\bA 90\b/, /\bB 80\b/, /\bWPM\b/i, /\bCPS\b/i, /\bmult\b/i]) {
+    assert.equal(banned.test(railHtml), false, `omits ${banned} from stats rail`);
+  }
 
   assert.equal(html.includes('id="songName"'), false, "removes legacy id=songName");
   assert.equal(html.includes('action="play"'), false, "removes relative action=play");
@@ -106,10 +122,19 @@ function assertSharedPlayMarkup(html: string): void {
   assert.match(html, /id="lyrics-data"/, "keeps #lyrics-data");
 
   const contentEndIndex = html.indexOf("</main>");
+  const restartBtnMatch = html.match(
+    /<button type="button" id="restartBtn" class="restart-btn-sr">Restart<\/button>/
+  );
+  assert.ok(restartBtnMatch !== null && restartBtnMatch.index !== undefined, "renders sr-only #restartBtn");
   const hintMatch = html.match(
     /<p class="restart-hint"><kbd>tab &gt; enter<\/kbd> - restart<\/p>/
   );
   assert.ok(hintMatch !== null && hintMatch.index !== undefined, "renders restart hint below player");
+  assert.equal(
+    restartBtnMatch.index > statsEndIndex && restartBtnMatch.index < hintMatch.index,
+    true,
+    "places #restartBtn inside main.play-main right before restart hint"
+  );
   assert.equal(
     hintMatch.index > html.indexOf('id="lyrics-container"') && hintMatch.index < contentEndIndex,
     true,
@@ -152,19 +177,46 @@ test("play.js tracks #search-input instead of #songName", () => {
   assert.equal(script.includes('"songName"'), false, 'does not reference "songName"');
 });
 
-test("play.css applies dark play layout rules without bare input margin override", () => {
+function cssBlockBody(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([\\s\\S]*?)\\}`));
+  assert.ok(match !== null, `expected CSS block for ${selector}`);
+  return match[1];
+}
+
+test("play.css applies dark play layout and minimalist right-side rail rules", () => {
   const css = fs.readFileSync(PLAY_STYLE_PATH, "utf8");
   assert.equal(/^\s*input,/m.test(css), false, "omits bare input, margin-top rule");
   assert.equal(css.includes("#f0f0f0"), false, "removes light #f0f0f0 background");
   assert.equal(
-    css.includes("justify-content: space-between"),
+    css.includes("width: min(82vw, 1180px)"),
     true,
-    "keeps justify-content: space-between on #statsContainer"
+    "sets .play-stage-row width"
   );
-  assert.equal(css.includes("min(75vw, 1200px)"), true, "keeps min(75vw, 1200px) width");
   assert.equal(
     css.includes("clamp(1.5rem, 2.5vw, 2.35rem)"),
     true,
     "keeps updated lyric font-size clamp"
   );
+
+  const railBlock = cssBlockBody(css, ".stats-rail");
+  assert.equal(railBlock.includes("border-left"), false, "omits border-left on .stats-rail");
+  assert.equal(railBlock.includes("linear-gradient"), false, "omits linear-gradient on .stats-rail");
+
+  const comboFillBlock = cssBlockBody(css, ".combo-fill");
+  assert.equal(comboFillBlock.includes("linear-gradient"), false, "omits linear-gradient on .combo-fill");
+
+  const accFillBlock = cssBlockBody(css, ".acc-fill");
+  assert.equal(accFillBlock.includes("linear-gradient"), false, "omits linear-gradient on .acc-fill");
+
+  const reducedMotionStart = css.indexOf("@media (prefers-reduced-motion: reduce)");
+  assert.ok(reducedMotionStart !== -1, "includes prefers-reduced-motion block");
+  const reducedMotionBlock = css.slice(reducedMotionStart);
+  for (const selector of [".combo-fill", ".combo-cap-tick", ".acc-fill", ".acc-marker"]) {
+    assert.equal(
+      reducedMotionBlock.includes(selector),
+      true,
+      `disables transition for ${selector} under prefers-reduced-motion`
+    );
+  }
 });

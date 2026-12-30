@@ -335,12 +335,21 @@ function createHarness(options: {
     return el;
   };
 
-  registerEl("div", "comboCounter", playMain);
-  registerEl("div", "totalPointsOutput", playMain);
-  registerEl("div", "accuracyOutput", playMain);
-  registerEl("button", "restartBtn", playMain);
+  const stageRow = new FakeElement("div", doc, ["play-stage-row"]);
+  playMain.appendChild(stageRow);
 
-  const contentContainer = registerEl("div", "content-container", playMain);
+  const contentContainer = registerEl("div", "content-container", stageRow);
+  const statsRail = registerEl("aside", "statsContainer", stageRow, ["stats-rail"]);
+  registerEl("div", "totalPointsOutput", statsRail);
+  registerEl("div", "comboCounter", statsRail);
+  registerEl("div", "accuracyOutput", statsRail);
+  registerEl("div", "comboFill", statsRail);
+  const comboCapTick = registerEl("div", "comboCapTick", statsRail);
+  comboCapTick.hidden = true;
+  registerEl("span", "comboStatus", statsRail);
+  registerEl("div", "accFill", statsRail);
+  registerEl("div", "accMarker", statsRail);
+
   const charInput = registerEl("input", "charInput", contentContainer);
   const lyricsContainer = registerEl("div", "lyrics-container", contentContainer);
   const lyricsViewport = registerEl("div", "lyrics-viewport", lyricsContainer);
@@ -366,6 +375,7 @@ function createHarness(options: {
 
   const finishBtn = registerEl("button", "finishBtn", playMain);
   finishBtn.hidden = true;
+  registerEl("button", "restartBtn", playMain, ["restart-btn-sr"]);
 
   const resultsPanel = registerEl("section", "results-panel", playMain, ["results-panel"]);
   resultsPanel.hidden = true;
@@ -612,16 +622,16 @@ test("single typo left unfixed vs backspaced tracks fixed count without subtract
   });
   fixed.emitLyricChange(0);
   fixed.typeString("a");
-  assert.equal(fixed.byId("totalPointsOutput").textContent, "points: 242");
+  assert.equal(fixed.byId("totalPointsOutput").textContent, "242");
 
   fixed.typeString("x");
   fixed.typeChar("Backspace");
-  assert.equal(fixed.byId("totalPointsOutput").textContent, "points: 242", "keeps earned points after fixing typo");
+  assert.equal(fixed.byId("totalPointsOutput").textContent, "242", "keeps earned points after fixing typo");
 
   fixed.typeChar("Backspace");
   fixed.typeChar("a");
-  assert.equal(fixed.byId("totalPointsOutput").textContent, "points: 242", "does not re-earn points on retyped letter");
-  assert.equal(fixed.byId("comboCounter").textContent, "combo: 0", "does not farm combo on retyped letter");
+  assert.equal(fixed.byId("totalPointsOutput").textContent, "242", "does not re-earn points on retyped letter");
+  assert.equal(fixed.byId("comboCounter").textContent, "0", "does not farm combo on retyped letter");
 
   fixed.typeString("bc");
   fixed.byId("finishBtn").dispatchEvent(new FakeEvent("click"));
@@ -638,10 +648,10 @@ test("line rollover records missed chars, resets combo, and updates hover readou
   });
   h.emitLyricChange(0);
   h.typeString("ab");
-  assert.equal(h.byId("comboCounter").textContent, "combo: 2");
+  assert.equal(h.byId("comboCounter").textContent, "2");
 
   h.emitLyricChange(1);
-  assert.equal(h.byId("comboCounter").textContent, "combo: 0");
+  assert.equal(h.byId("comboCounter").textContent, "0");
 
   h.typeString("ef");
   h.byId("finishBtn").dispatchEvent(new FakeEvent("click"));
@@ -777,9 +787,9 @@ test("Retry resets counters, re-enables input, hides results, and allows a secon
   assert.equal(h.byId("results-panel").hidden, true);
   assert.equal(h.byId("finishBtn").hidden, true);
   assert.equal(h.byId("charInput").disabled, false);
-  assert.equal(h.byId("comboCounter").textContent, "combo: 0");
-  assert.equal(h.byId("totalPointsOutput").textContent, "points: 0");
-  assert.equal(h.byId("accuracyOutput").textContent, "accuracy 100%");
+  assert.equal(h.byId("comboCounter").textContent, "0");
+  assert.equal(h.byId("totalPointsOutput").textContent, "0");
+  assert.equal(h.byId("accuracyOutput").textContent, "100%");
   assert.equal(h.byId("results-chart").children.length, 0);
   assert.equal(h.byId("results-hover-readout").textContent, "");
 
@@ -803,4 +813,61 @@ test("empty lyrics produce zero score with no NaN values", () => {
   assert.equal(h.byId("results-max-combo").textContent, "0");
   assert.equal(h.byId("results-chars").textContent, "0/0/0/0");
   assert.equal(h.collectAllText(h.byId("results-panel")).includes("NaN"), false);
+});
+
+test("live stats rail transitions through initial, climbing, maxed, mistake reset, and low accuracy", () => {
+  const h = createHarness({
+    lines: ["abcdefghij", "klmnopqrst", "uvwxyzabcd", "efghijklmn"],
+    times: [0, 2, 4, 6],
+    durationSec: 120,
+  });
+
+  assert.equal(h.byId("totalPointsOutput").textContent, "0");
+  assert.equal(h.byId("comboCounter").textContent, "0");
+  assert.equal(h.byId("accuracyOutput").textContent, "100%");
+  assert.equal(h.byId("comboFill").style.height, "0%");
+  assert.equal(h.byId("comboCapTick").hidden, true);
+  assert.equal(h.byId("comboStatus").textContent, "0/30");
+  assert.equal(h.byId("accFill").style.height, "100%");
+  assert.equal(h.byId("accMarker").style.bottom, "100%");
+
+  h.emitLyricChange(0);
+  h.typeString("abcdefghij");
+  h.emitLyricChange(1);
+  h.typeString("klmnopqr");
+  assert.equal(h.byId("comboCounter").textContent, "18");
+  assert.equal(h.byId("comboFill").style.height, "60%");
+  assert.equal(h.byId("comboCapTick").hidden, false);
+  assert.equal(h.byId("comboCapTick").style.bottom, "60%");
+  assert.equal(h.byId("comboStatus").textContent, "18/30");
+
+  h.typeString("st");
+  h.emitLyricChange(2);
+  h.typeString("uvwxyzabcd");
+  h.emitLyricChange(3);
+  h.typeString("ef");
+  assert.equal(h.byId("comboCounter").textContent, "32");
+  assert.equal(h.byId("comboFill").style.height, "100%");
+  assert.equal(h.byId("comboCapTick").style.bottom, "100%");
+  assert.equal(h.byId("comboStatus").textContent, "max");
+
+  h.typeString("x");
+  assert.equal(h.byId("comboCounter").textContent, "0");
+  assert.equal(h.byId("comboFill").style.height, "0%");
+  assert.equal(h.byId("comboCapTick").hidden, true);
+  assert.equal(h.byId("comboStatus").textContent, "0/30");
+  assert.equal(h.byId("comboCounter").classList.contains("is-coral"), false);
+  assert.equal(h.byId("comboStatus").classList.contains("is-coral"), false);
+  assert.equal(h.byId("accuracyOutput").classList.contains("is-coral"), false);
+
+  h.typeString("xxxx");
+  assert.equal(h.byId("accuracyOutput").textContent, "88%");
+  assert.equal(h.byId("accuracyOutput").classList.contains("is-coral"), true);
+  assert.equal(h.byId("accFill").classList.contains("is-coral"), true);
+  assert.equal(h.byId("accMarker").classList.contains("is-coral"), true);
+
+  h.typeString("l");
+  assert.equal(h.byId("comboCounter").textContent, "1");
+  assert.equal(h.byId("comboCapTick").hidden, false);
+  assert.equal(h.byId("comboStatus").textContent, "1/30");
 });

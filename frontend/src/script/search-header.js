@@ -147,9 +147,9 @@
     }
   };
 
-  const buildThumb = (label, thumbnailUrl, fallbackUrl, isArtist) => {
+  const buildThumb = (label, thumbnailUrl, fallbackUrl) => {
     const wrap = document.createElement("div");
-    wrap.className = isArtist ? "suggest-thumb is-artist" : "suggest-thumb";
+    wrap.className = "suggest-thumb";
 
     const fallbackEl = document.createElement("div");
     fallbackEl.className = `art-fallback ${fallbackToneClass(label)}`;
@@ -255,9 +255,6 @@
         if (!isSafeInternalHref(href, "/artist/")) continue;
         const row = addOption(document.createElement("a"));
         row.href = href;
-        row.appendChild(
-          buildThumb(artist.name, artist.thumbnailUrl, artist.fallbackThumbnailUrl, true)
-        );
         row.appendChild(buildMeta(artist.name, "Artist"));
         group.appendChild(row);
       }
@@ -274,13 +271,13 @@
         }
         const href = `/album/${encodeURIComponent(album.browseId)}`;
         if (!isSafeInternalHref(href, "/album/")) continue;
-        const parts = ["Album"];
+        const parts = [];
         if (album.artist) parts.push(album.artist);
         if (album.year) parts.push(album.year);
         const row = addOption(document.createElement("a"));
         row.href = href;
         row.appendChild(
-          buildThumb(album.title, album.thumbnailUrl, album.fallbackThumbnailUrl, false)
+          buildThumb(album.title, album.thumbnailUrl, album.fallbackThumbnailUrl)
         );
         row.appendChild(buildMeta(album.title, parts.join(" \u2022 ")));
         group.appendChild(row);
@@ -302,7 +299,7 @@
         const row = addOption(document.createElement("button"));
         row.type = "button";
         row.appendChild(
-          buildThumb(song.title, song.thumbnailUrl, song.fallbackThumbnailUrl, false)
+          buildThumb(song.title, song.thumbnailUrl, song.fallbackThumbnailUrl)
         );
         row.appendChild(buildMeta(song.title, parts.join(" \u2022 ")));
         row.addEventListener("click", () => submitSong(song.songName));

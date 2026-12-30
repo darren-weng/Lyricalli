@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ArtistPhotoPortrait } from "./artist-portrait";
 import {
   createSuggester,
   normalizeSuggestQuery,
@@ -19,19 +18,12 @@ function createTestDeps(
     filePath: null,
     now,
   });
-  const portraitCache = createTtlCache<ArtistPhotoPortrait>({
-    defaultTtlMs: 60_000,
-    maxEntries: 50,
-    filePath: null,
-    now,
-  });
   const getSuggestions = createSuggester({
     fetchImpl,
     cache,
-    portraitCache,
     now,
   });
-  return { getSuggestions, cache, portraitCache };
+  return { getSuggestions, cache };
 }
 
 function jsonResponse(payload: unknown, init?: ResponseInit): Response {
@@ -174,8 +166,6 @@ test("issues 3 entity requests and drops malformed records", async () => {
         kind: "artist",
         browseId: "101",
         name: "Laufey",
-        thumbnailUrl: "",
-        fallbackThumbnailUrl: "",
       },
     ],
     albums: [
@@ -210,8 +200,8 @@ test("issues 3 entity requests and drops malformed records", async () => {
   });
 });
 
-test("dedupes artists by id and exact name, filters uncorroborated artists, keeps Apple popularity order, and re-hydrates portraits", async () => {
-  const { getSuggestions, portraitCache } = createTestDeps(async (input) => {
+test("dedupes artists by id and exact name, filters uncorroborated artists, keeps Apple popularity order, and omits portrait fields", async () => {
+  const { getSuggestions } = createTestDeps(async (input) => {
     const entity = new URL(urlOf(input)).searchParams.get("entity");
     if (entity === "album") {
       return jsonResponse({
@@ -273,32 +263,15 @@ test("dedupes artists by id and exact name, filters uncorroborated artists, keep
   });
 
   const first = await getSuggestions("Kendrick");
-  assert.deepEqual(
-    first.artists.map((a) => ({ browseId: a.browseId, name: a.name, url: a.thumbnailUrl })),
-    [
-      { browseId: "2", name: "Kendrick Lamar", url: "" },
-      { browseId: "3", name: "Kendrick", url: "" },
-      { browseId: "5", name: "Kendrick Scott", url: "" },
-    ]
-  );
-
-  portraitCache.set("2", {
-    kind: "photo",
-    url: "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/p/544x544cc.jpg",
-    fallbackUrl:
-      "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/p/544x544bb.jpg",
-  });
-
-  const second = await getSuggestions("kendrick");
-  assert.equal(second.query, "kendrick");
-  assert.equal(
-    second.artists[0]?.thumbnailUrl,
-    "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/p/544x544cc.jpg"
-  );
-  assert.equal(
-    second.artists[0]?.fallbackThumbnailUrl,
-    "https://is1-ssl.mzstatic.com/image/thumb/Features/v4/p/544x544bb.jpg"
-  );
+  assert.deepEqual(first.artists, [
+    { kind: "artist", browseId: "2", name: "Kendrick Lamar" },
+    { kind: "artist", browseId: "3", name: "Kendrick" },
+    { kind: "artist", browseId: "5", name: "Kendrick Scott" },
+  ]);
+  for (const artist of first.artists) {
+    assert.equal("thumbnailUrl" in artist, false);
+    assert.equal("fallbackThumbnailUrl" in artist, false);
+  }
 });
 
 test("filters single/EP/instrumental albums, dedupes editions, and demotes cover albums", async () => {

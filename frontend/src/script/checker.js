@@ -64,6 +64,11 @@
   const comboCounter = document.getElementById("comboCounter");
   const totalPointsOutput = document.getElementById("totalPointsOutput");
   const accuracyOutput = document.getElementById("accuracyOutput");
+  const comboFill = document.getElementById("comboFill");
+  const comboCapTick = document.getElementById("comboCapTick");
+  const comboStatus = document.getElementById("comboStatus");
+  const accFill = document.getElementById("accFill");
+  const accMarker = document.getElementById("accMarker");
   const resultsPanel = document.getElementById("results-panel");
   const resultsScore = document.getElementById("results-score");
   const resultsScoreRatio = document.getElementById("results-score-ratio");
@@ -520,15 +525,7 @@
       charInput.value = "";
     }
 
-    if (comboCounter) {
-      comboCounter.textContent = "combo: 0";
-    }
-    if (totalPointsOutput) {
-      totalPointsOutput.textContent = "points: 0";
-    }
-    if (accuracyOutput) {
-      accuracyOutput.textContent = "accuracy 100%";
-    }
+    updateHud();
     if (resultsChart) {
       clearChildren(resultsChart);
     }
@@ -602,9 +599,69 @@
     }
   }
 
+  function setClassFlag(el, className, active) {
+    if (!el) return;
+    if (active) {
+      el.classList.add(className);
+    } else {
+      el.classList.remove(className);
+    }
+  }
+
+  function deriveHudState() {
+    const isMaxed = combo >= COMBO_CAP;
+    const accPct = Math.max(0, Math.min(100, Math.round(accuracy * 100)));
+    const fillPct = isMaxed ? 100 : Math.round((combo / COMBO_CAP) * 1000) / 10;
+
+    return {
+      scoreText: Math.round(totalPoints).toLocaleString(),
+      comboText: String(combo),
+      accText: accPct + "%",
+      accPct,
+      accIsLow: accPct < 90,
+      fillPct,
+      showCapTick: combo > 0,
+      statusText: isMaxed ? "max" : combo + "/" + COMBO_CAP,
+    };
+  }
+
+  function updateHud() {
+    const hud = deriveHudState();
+
+    if (totalPointsOutput) {
+      totalPointsOutput.textContent = hud.scoreText;
+    }
+    if (comboCounter) {
+      comboCounter.textContent = hud.comboText;
+    }
+    if (accuracyOutput) {
+      accuracyOutput.textContent = hud.accText;
+    }
+    if (comboFill) {
+      comboFill.style.height = hud.fillPct + "%";
+    }
+    if (comboCapTick) {
+      comboCapTick.hidden = !hud.showCapTick;
+      comboCapTick.style.bottom = hud.fillPct + "%";
+    }
+    if (comboStatus) {
+      comboStatus.textContent = hud.statusText;
+    }
+    if (accFill) {
+      accFill.style.height = hud.accPct + "%";
+    }
+    if (accMarker) {
+      accMarker.style.bottom = hud.accPct + "%";
+    }
+
+    setClassFlag(accuracyOutput, "is-coral", hud.accIsLow);
+    setClassFlag(accFill, "is-coral", hud.accIsLow);
+    setClassFlag(accMarker, "is-coral", hud.accIsLow);
+  }
+
   function comboReset() {
     combo = 0;
-    comboCounter.textContent = "combo: " + combo;
+    updateHud();
   }
 
   function pointsCalc(isNewProgress) {
@@ -624,8 +681,7 @@
       totalPoints += pointsForChar(accuracy, combo);
     }
 
-    comboCounter.textContent = "combo: " + combo;
-    totalPointsOutput.textContent = "points: " + Math.round(totalPoints);
+    updateHud();
   }
 
   function handleBackspace(type) {
@@ -677,10 +733,11 @@
   function updateAccuracy() {
     if (totalCharacters === 0) {
       accuracy = 1;
-      accuracyOutput.textContent = "accuracy 100%";
-      return;
+    } else {
+      accuracy = Math.max(0, (totalCharacters - mistakes) / totalCharacters);
     }
-    accuracy = Math.max(0, (totalCharacters - mistakes) / totalCharacters);
-    accuracyOutput.textContent = "accuracy " + Math.round(accuracy * 100) + "%";
+    updateHud();
   }
+
+  updateHud();
 })();

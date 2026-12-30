@@ -22,3 +22,4 @@ dist
 .vscode/settings.json
 /.vscode
 pnpm-lock.yaml
+/decisions.tsv
